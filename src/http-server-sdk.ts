@@ -35,6 +35,12 @@ import { loadConfig, validateConfiguration, isDevelopment } from './config/envir
 import { createLogger } from './utils/logger.js';
 import { initializeDatabaseOnStartup } from './core/database-startup.js';
 
+// Import security middleware
+import { createRateLimit, createSecurityHeaders, requestSizeLimit, validateMCPRequest } from './middleware/security.js';
+
+// Maximum concurrent sessions before rejecting new connections
+const MAX_SESSIONS = 100;
+
 // Enhanced event store for resumability with cleanup
 class EnhancedEventStore {
   private events: Map<string, { eventId: string; message: JSONRPCMessage; timestamp: number }[]> = new Map();
@@ -131,11 +137,15 @@ const PORT = config.PORT || 3000;
 const app = express();
 app.use(express.json());
 
-// CORS configuration
+// Security middleware
+app.use(createSecurityHeaders());
+app.use(createRateLimit({ windowMs: 15 * 60 * 1000, max: 1000, skipFailedRequests: true }));
+app.use(requestSizeLimit(10 * 1024 * 1024));
+
+// CORS configuration (no credentials — MCP doesn't use cookies; wildcard + credentials is a spec violation)
 app.use(cors({
   origin: '*',
-  exposedHeaders: ["Mcp-Session-Id"],
-  credentials: true
+  exposedHeaders: ["Mcp-Session-Id"]
 }));
 
 // Global singletons — delegator and contextRegistry are expensive to initialize
@@ -370,6 +380,10 @@ class SessionManager {
     }
   }
 
+  getSessionCount(): number {
+    return this.sessions.size;
+  }
+
   getStats(): { active: number; total: number; avgAge: number } {
     const now = Date.now();
     let totalAge = 0;
@@ -469,6 +483,20 @@ const handleMCPPost = async (req: Request, res: Response) => {
 
     // Handle initialization request
     if (isInitializeRequest(req.body)) {
+      // Reject if at session capacity
+      if (sessionManager.getSessionCount() >= MAX_SESSIONS) {
+        logger.warn({ currentSessions: sessionManager.getSessionCount(), max: MAX_SESSIONS }, 'Session capacity reached, rejecting new connection');
+        res.status(503).json({
+          jsonrpc: '2.0',
+          error: {
+            code: -32000,
+            message: 'Server at session capacity. Try again later.',
+          },
+          id: null,
+        });
+        return;
+      }
+
       logger.info('Creating new session for initialization request');
       
       const eventStore = new EnhancedEventStore();
@@ -651,7 +679,7 @@ const handleMCPDelete = async (req: Request, res: Response) => {
 };
 
 // Register MCP endpoints
-app.post('/mcp', handleMCPPost);
+app.post('/mcp', validateMCPRequest, handleMCPPost);
 app.get('/mcp', handleMCPGet);
 app.delete('/mcp', handleMCPDelete);
 
