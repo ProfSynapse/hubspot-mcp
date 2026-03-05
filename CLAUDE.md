@@ -193,3 +193,21 @@ Suggestions are configured in `src/core/suggestion-config.ts`:
   ]
 }
 ```
+
+## Production Server & Deployment
+
+- **Production entry point**: `src/http-server-sdk.ts` (NOT `src/http-server.ts` — that's legacy)
+- **Railway URL**: `https://hubspot.synapticlabs.ai`
+- **Start command**: `npm start` → `node build/http-server-sdk.js`
+- **Test command**: `npm test` (requires `node --experimental-vm-modules` — don't use `npx jest` directly)
+- **Session architecture**: Per-session `McpServer` + `StreamableHTTPServerTransport`; global singletons are `BcpToolDelegator` + `ContextRegistry`
+- **Key gotcha**: `McpServer.connect()` replaces `_transport` (SDK design) — each session MUST get its own McpServer instance or older sessions lose their response path
+- **Session files**: `SessionManager` → `src/core/session-manager-sdk.ts`; `EnhancedEventStore` → `src/core/event-store-sdk.ts`
+
+<!-- SESSION_START -->
+## Current Session
+<!-- Auto-managed by session_init hook. Overwritten each session. -->
+- Resume: `claude --resume 6223abb4-3567-4833-8eba-8fb7326d4b8a`
+- Team: `pact-6223abb4`
+- Started: 2026-03-04 20:04:34 UTC
+<!-- SESSION_END -->
