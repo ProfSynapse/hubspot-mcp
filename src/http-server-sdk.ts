@@ -23,12 +23,16 @@ import { randomUUID } from 'node:crypto';
 import cors from 'cors';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { isInitializeRequest, JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
+import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 
 // Import core architecture
 import { BcpToolDelegator } from './core/bcp-tool-delegator.js';
 import { MetaToolsRegistrationFactory } from './core/meta-tools-factory.js';
 import { ContextRegistry, DealPipelineContextProvider } from './core/context/index.js';
+
+// Import extracted modules (FIX 10)
+import { EnhancedEventStore } from './core/event-store-sdk.js';
+import { SessionManager } from './core/session-manager-sdk.js';
 
 // Import existing configuration and utilities
 import { loadConfig, validateConfiguration, isDevelopment } from './config/environment.js';
@@ -40,85 +44,6 @@ import { createRateLimit, createSecurityHeaders, requestSizeLimit, validateMCPRe
 
 // Maximum concurrent sessions before rejecting new connections
 const MAX_SESSIONS = 100;
-
-// Enhanced event store for resumability with cleanup
-class EnhancedEventStore {
-  private events: Map<string, { eventId: string; message: JSONRPCMessage; timestamp: number }[]> = new Map();
-  private eventCounter = 0;
-  private readonly MAX_EVENTS_PER_STREAM = 1000;
-  private readonly EVENT_RETENTION_MS = 30 * 60 * 1000; // 30 minutes
-
-  async storeEvent(streamId: string, message: JSONRPCMessage): Promise<string> {
-    const eventId = `event_${++this.eventCounter}`;
-    const timestamp = Date.now();
-    
-    if (!this.events.has(streamId)) {
-      this.events.set(streamId, []);
-    }
-    
-    const streamEvents = this.events.get(streamId)!;
-    streamEvents.push({ eventId, message, timestamp });
-    
-    // Clean up old events to prevent memory leaks
-    this.cleanupOldEvents(streamId);
-    
-    return eventId;
-  }
-
-  async replayEventsAfter(lastEventId: string, { send }: {
-    send: (eventId: string, message: JSONRPCMessage) => Promise<void>
-  }): Promise<string> {
-    const streamId = 'default';
-    const events = this.events.get(streamId) || [];
-    
-    let startIndex = 0;
-    if (lastEventId) {
-      startIndex = events.findIndex(e => e.eventId === lastEventId) + 1;
-    }
-
-    for (let i = startIndex; i < events.length; i++) {
-      const event = events[i];
-      await send(event.eventId, event.message);
-    }
-
-    return streamId;
-  }
-
-  private cleanupOldEvents(streamId: string): void {
-    const events = this.events.get(streamId);
-    if (!events) return;
-
-    const now = Date.now();
-    const cutoffTime = now - this.EVENT_RETENTION_MS;
-    
-    // Remove events older than retention period
-    const filteredEvents = events.filter(event => event.timestamp > cutoffTime);
-    
-    // Limit the number of events per stream
-    if (filteredEvents.length > this.MAX_EVENTS_PER_STREAM) {
-      filteredEvents.splice(0, filteredEvents.length - this.MAX_EVENTS_PER_STREAM);
-    }
-    
-    this.events.set(streamId, filteredEvents);
-  }
-
-  // Cleanup method for specific stream
-  cleanupStream(streamId: string): void {
-    this.events.delete(streamId);
-  }
-
-  // Get stream statistics
-  getStats(): { streams: number; totalEvents: number } {
-    let totalEvents = 0;
-    for (const events of this.events.values()) {
-      totalEvents += events.length;
-    }
-    return {
-      streams: this.events.size,
-      totalEvents
-    };
-  }
-}
 
 // Load configuration
 const config = loadConfig();
@@ -237,190 +162,11 @@ async function createSessionMCPServer(delegator: BcpToolDelegator, contextRegist
   return server;
 }
 
-// Session state management
-interface SessionInfo {
-  transport: StreamableHTTPServerTransport;
-  mcpServer: McpServer;
-  eventStore: EnhancedEventStore;
-  createdAt: number;
-  lastActivity: number;
-  status: 'initializing' | 'active' | 'closing' | 'closed';
-  heartbeatInterval?: NodeJS.Timeout;
-}
-
-class SessionManager {
-  private sessions: Map<string, SessionInfo> = new Map();
-  private readonly SESSION_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
-  private readonly HEARTBEAT_INTERVAL_MS = 30 * 1000; // 30 seconds
-  private cleanupInterval: NodeJS.Timeout;
-
-  constructor() {
-    // Start periodic cleanup of stale sessions
-    this.cleanupInterval = setInterval(() => {
-      this.cleanupStaleSessions();
-    }, 60 * 1000); // Check every minute
-  }
-
-  createSession(sessionId: string, transport: StreamableHTTPServerTransport, mcpServer: McpServer, eventStore: EnhancedEventStore): void {
-    const now = Date.now();
-    
-    // Clean up existing session if it exists
-    if (this.sessions.has(sessionId)) {
-      logger.warn({ sessionId }, 'Replacing existing session');
-      this.closeSession(sessionId);
-    }
-
-    const sessionInfo: SessionInfo = {
-      transport,
-      mcpServer,
-      eventStore,
-      createdAt: now,
-      lastActivity: now,
-      status: 'initializing'
-    };
-
-    // Setup heartbeat
-    sessionInfo.heartbeatInterval = setInterval(() => {
-      this.sendHeartbeat(sessionId);
-    }, this.HEARTBEAT_INTERVAL_MS);
-
-    this.sessions.set(sessionId, sessionInfo);
-    logger.info({ sessionId, totalSessions: this.sessions.size }, 'Session created');
-  }
-
-  getSession(sessionId: string): SessionInfo | undefined {
-    const session = this.sessions.get(sessionId);
-    if (session && session.status !== 'closed') {
-      session.lastActivity = Date.now();
-      return session;
-    }
-    return undefined;
-  }
-
-  updateSessionStatus(sessionId: string, status: SessionInfo['status']): void {
-    const session = this.sessions.get(sessionId);
-    if (session) {
-      session.status = status;
-      session.lastActivity = Date.now();
-      logger.debug({ sessionId, status }, 'Session status updated');
-    }
-  }
-
-  async closeSession(sessionId: string): Promise<void> {
-    const session = this.sessions.get(sessionId);
-    if (!session) return;
-
-    logger.info({ sessionId }, 'Closing session');
-    
-    try {
-      // Clear heartbeat
-      if (session.heartbeatInterval) {
-        clearInterval(session.heartbeatInterval);
-      }
-
-      // Clean up event store
-      session.eventStore.cleanupStream(sessionId);
-
-      // Close per-session McpServer
-      try {
-        await session.mcpServer.close?.();
-      } catch (mcpError) {
-        logger.debug({ mcpError, sessionId }, 'Error closing session McpServer (non-fatal)');
-      }
-
-      // Close transport
-      session.transport.close?.();
-
-      // Update status
-      session.status = 'closed';
-    } catch (error) {
-      logger.error({ error, sessionId }, 'Error during session cleanup');
-    } finally {
-      this.sessions.delete(sessionId);
-      logger.info({ sessionId, remainingSessions: this.sessions.size }, 'Session closed and removed');
-    }
-  }
-
-  private async sendHeartbeat(sessionId: string): Promise<void> {
-    const session = this.sessions.get(sessionId);
-    if (!session || session.status !== 'active') {
-      return;
-    }
-
-    try {
-      // Simple heartbeat - could be enhanced with ping/pong mechanism
-      logger.debug({ sessionId }, 'Heartbeat sent');
-      // NOTE: Do NOT update session.lastActivity here — it's already updated
-      // in getSession() on every real request. Updating it here prevents
-      // stale session cleanup (zombie sessions never expire).
-    } catch (error) {
-      logger.error({ error, sessionId }, 'Heartbeat failed, marking session for cleanup');
-      session.status = 'closing';
-    }
-  }
-
-  private cleanupStaleSessions(): void {
-    const now = Date.now();
-    const staleSessions: string[] = [];
-
-    for (const [sessionId, session] of this.sessions.entries()) {
-      const inactiveTime = now - session.lastActivity;
-      
-      if (inactiveTime > this.SESSION_TIMEOUT_MS || session.status === 'closing') {
-        staleSessions.push(sessionId);
-      }
-    }
-
-    if (staleSessions.length > 0) {
-      logger.info({ count: staleSessions.length, sessions: staleSessions }, 'Cleaning up stale sessions');
-      
-      for (const sessionId of staleSessions) {
-        this.closeSession(sessionId);
-      }
-    }
-  }
-
-  getSessionCount(): number {
-    return this.sessions.size;
-  }
-
-  getStats(): { active: number; total: number; avgAge: number } {
-    const now = Date.now();
-    let totalAge = 0;
-    let activeCount = 0;
-
-    for (const session of this.sessions.values()) {
-      if (session.status === 'active') {
-        activeCount++;
-      }
-      totalAge += now - session.createdAt;
-    }
-
-    return {
-      active: activeCount,
-      total: this.sessions.size,
-      avgAge: this.sessions.size > 0 ? totalAge / this.sessions.size : 0
-    };
-  }
-
-  shutdown(): void {
-    logger.info('Shutting down session manager');
-    
-    // Clear cleanup interval
-    if (this.cleanupInterval) {
-      clearInterval(this.cleanupInterval);
-    }
-
-    // Close all sessions
-    const sessionIds = Array.from(this.sessions.keys());
-    for (const sessionId of sessionIds) {
-      this.closeSession(sessionId);
-    }
-  }
-}
-
 // Global session manager instance
 const sessionManager = new SessionManager();
+
+// FIX 4: Periodic stale-session cleanup on a separate interval
+setInterval(() => sessionManager.cleanupStaleSessions(), 60 * 1000);
 
 // Legacy compatibility - map interface
 const transports: { [sessionId: string]: StreamableHTTPServerTransport } = new Proxy({}, {
@@ -442,12 +188,16 @@ const transports: { [sessionId: string]: StreamableHTTPServerTransport } = new P
 
 /**
  * Handle MCP POST requests (client-to-server communication)
+ *
+ * FIX 2: The isInitializeRequest check happens BEFORE any resource allocation
+ * (transport, eventStore, mcpServer). Non-init requests without a session
+ * are rejected immediately with no resources allocated.
  */
 const handleMCPPost = async (req: Request, res: Response) => {
   const sessionId = req.headers['mcp-session-id'] as string | undefined;
-  
-  logger.info({ 
-    sessionId, 
+
+  logger.info({
+    sessionId,
     method: req.body?.method,
     hasSessionId: !!sessionId,
     isInitialize: !sessionId && isInitializeRequest(req.body)
@@ -468,7 +218,7 @@ const handleMCPPost = async (req: Request, res: Response) => {
       } else {
         logger.warn({ sessionId }, 'Session not found, client may need to reinitialize');
       }
-      
+
       // Invalid session - return error
       res.status(400).json({
         jsonrpc: '2.0',
@@ -481,92 +231,94 @@ const handleMCPPost = async (req: Request, res: Response) => {
       return;
     }
 
-    // Handle initialization request
-    if (isInitializeRequest(req.body)) {
-      // Reject if at session capacity
-      if (sessionManager.getSessionCount() >= MAX_SESSIONS) {
-        logger.warn({ currentSessions: sessionManager.getSessionCount(), max: MAX_SESSIONS }, 'Session capacity reached, rejecting new connection');
-        res.status(503).json({
-          jsonrpc: '2.0',
-          error: {
-            code: -32000,
-            message: 'Server at session capacity. Try again later.',
-          },
-          id: null,
-        });
-        return;
-      }
-
-      logger.info('Creating new session for initialization request');
-      
-      const eventStore = new EnhancedEventStore();
-      let newSessionId: string | null = null;
-      
-      const transport = new StreamableHTTPServerTransport({
-        sessionIdGenerator: () => randomUUID(),
-        eventStore,
-        onsessioninitialized: (sessionId) => {
-          newSessionId = sessionId;
-          logger.info({ sessionId }, 'Transport session initialized');
-        }
+    // FIX 2: Check initialization BEFORE allocating any resources.
+    // If not an initialize request and no session exists, reject immediately.
+    if (!isInitializeRequest(req.body)) {
+      logger.error({ body: req.body }, 'Invalid MCP request - missing session or not initialization');
+      res.status(400).json({
+        jsonrpc: '2.0',
+        error: {
+          code: -32000,
+          message: 'Bad Request: No valid session ID provided and not an initialization request',
+        },
+        id: null,
       });
-
-      // Enhanced transport error handling
-      transport.onclose = () => {
-        if (newSessionId) {
-          logger.info({ sessionId: newSessionId }, 'Transport closed, cleaning up session');
-          sessionManager.closeSession(newSessionId);
-        }
-      };
-
-      // Add error handler for transport
-      transport.onerror = (error) => {
-        logger.error({ error, sessionId: newSessionId }, 'Transport error occurred');
-        if (newSessionId) {
-          sessionManager.updateSessionStatus(newSessionId, 'closing');
-        }
-      };
-
-      // Initialize global singletons (delegator + context) if not already done
-      const { delegator, contextRegistry } = await initializeGlobalSingletons();
-
-      // Create a fresh McpServer for this session — prevents transport replacement bug
-      // where SDK replaces _transport on connect(), causing old sessions to hang
-      const mcpServer = await createSessionMCPServer(delegator, contextRegistry);
-
-      try {
-        await mcpServer.connect(transport);
-        logger.info('MCP server connected to new transport');
-      } catch (connectError) {
-        logger.error({ error: connectError }, 'Failed to connect MCP server to transport');
-        throw connectError;
-      }
-
-      // Handle the initialization request
-      await transport.handleRequest(req, res, req.body);
-      
-      // Create session record after successful initialization
-      if (newSessionId) {
-        sessionManager.createSession(newSessionId, transport, mcpServer, eventStore);
-        sessionManager.updateSessionStatus(newSessionId, 'active');
-        logger.info({ sessionId: newSessionId }, 'Session created and activated successfully');
-      } else {
-        logger.error('Session ID not generated during initialization');
-      }
-      
       return;
     }
 
-    // Invalid request - no session ID and not an initialize request
-    logger.error({ body: req.body }, 'Invalid MCP request - missing session or not initialization');
-    res.status(400).json({
-      jsonrpc: '2.0',
-      error: {
-        code: -32000,
-        message: 'Bad Request: No valid session ID provided and not an initialization request',
-      },
-      id: null,
+    // --- From here on we know this is an initialize request ---
+
+    // Reject if at session capacity
+    if (sessionManager.getSessionCount() >= MAX_SESSIONS) {
+      logger.warn({ currentSessions: sessionManager.getSessionCount(), max: MAX_SESSIONS }, 'Session capacity reached, rejecting new connection');
+      res.status(503).json({
+        jsonrpc: '2.0',
+        error: {
+          code: -32000,
+          message: 'Server at session capacity. Try again later.',
+        },
+        id: null,
+      });
+      return;
+    }
+
+    logger.info('Creating new session for initialization request');
+
+    const eventStore = new EnhancedEventStore();
+    let newSessionId: string | null = null;
+
+    const transport = new StreamableHTTPServerTransport({
+      sessionIdGenerator: () => randomUUID(),
+      eventStore,
+      onsessioninitialized: (sessionId) => {
+        newSessionId = sessionId;
+        logger.info({ sessionId }, 'Transport session initialized');
+      }
     });
+
+    // Enhanced transport error handling
+    transport.onclose = () => {
+      if (newSessionId) {
+        logger.info({ sessionId: newSessionId }, 'Transport closed, cleaning up session');
+        sessionManager.closeSession(newSessionId);
+      }
+    };
+
+    // Add error handler for transport
+    transport.onerror = (error) => {
+      logger.error({ error, sessionId: newSessionId }, 'Transport error occurred');
+      if (newSessionId) {
+        sessionManager.updateSessionStatus(newSessionId, 'closing');
+      }
+    };
+
+    // Initialize global singletons (delegator + context) if not already done
+    const { delegator, contextRegistry } = await initializeGlobalSingletons();
+
+    // Create a fresh McpServer for this session — prevents transport replacement bug
+    // where SDK replaces _transport on connect(), causing old sessions to hang
+    const mcpServer = await createSessionMCPServer(delegator, contextRegistry);
+
+    try {
+      await mcpServer.connect(transport);
+      logger.info('MCP server connected to new transport');
+    } catch (connectError) {
+      logger.error({ error: connectError }, 'Failed to connect MCP server to transport');
+      throw connectError;
+    }
+
+    // Handle the initialization request
+    await transport.handleRequest(req, res, req.body);
+
+    // Create session record after successful initialization
+    if (newSessionId) {
+      sessionManager.createSession(newSessionId, transport, mcpServer, eventStore);
+      sessionManager.updateSessionStatus(newSessionId, 'active');
+      logger.info({ sessionId: newSessionId }, 'Session created and activated successfully');
+    } else {
+      logger.error('Session ID not generated during initialization');
+    }
+
     return;
 
   } catch (error) {
@@ -589,7 +341,7 @@ const handleMCPPost = async (req: Request, res: Response) => {
  */
 const handleMCPGet = async (req: Request, res: Response) => {
   const sessionId = req.headers['mcp-session-id'] as string | undefined;
-  
+
   if (!sessionId) {
     logger.error('Missing session ID for SSE request');
     res.status(400).send('Missing session ID');
@@ -642,7 +394,7 @@ const handleMCPGet = async (req: Request, res: Response) => {
  */
 const handleMCPDelete = async (req: Request, res: Response) => {
   const sessionId = req.headers['mcp-session-id'] as string | undefined;
-  
+
   if (!sessionId) {
     logger.error('Missing session ID for termination request');
     res.status(400).send('Missing session ID');
@@ -662,16 +414,16 @@ const handleMCPDelete = async (req: Request, res: Response) => {
   try {
     await session.transport.handleRequest(req, res);
     logger.info({ sessionId }, 'Session termination handled by transport');
-    
+
     // Clean up the session
     sessionManager.closeSession(sessionId);
-    
+
   } catch (error) {
     logger.error({ error, sessionId }, 'Error handling session termination');
-    
+
     // Ensure session cleanup even on error
     sessionManager.closeSession(sessionId);
-    
+
     if (!res.headersSent) {
       res.status(500).send('Error processing session termination');
     }
@@ -714,7 +466,7 @@ if (isDevelopment(config)) {
   app.get('/debug/sessions', (req, res) => {
     const sessionStats = sessionManager.getStats();
     const eventStoreStats = globalDelegator ? globalDelegator.getCacheStats() : null;
-    
+
     res.json({
       sessionManager: sessionStats,
       eventStore: eventStoreStats,
@@ -724,8 +476,12 @@ if (isDevelopment(config)) {
   });
 }
 
-// Initialize database before starting server
-await initializeDatabaseOnStartup();
+// FIX 7: Initialize database before starting server — log failures explicitly
+try {
+  await initializeDatabaseOnStartup();
+} catch (dbError) {
+  logger.error({ error: dbError }, 'Failed to initialize database on startup');
+}
 
 // Start server
 const server = app.listen(PORT, () => {
@@ -736,6 +492,19 @@ const server = app.listen(PORT, () => {
   logger.info('🏗️ Architecture: Official MCP SDK + Delegated BCP Tools');
 });
 
+// FIX 13: SIGTERM handler for container / Railway graceful shutdown
+process.on('SIGTERM', async () => {
+  logger.info('SIGTERM received — starting graceful shutdown');
+  server.close(() => {
+    logger.info('HTTP server closed');
+    process.exit(0);
+  });
+  setTimeout(() => {
+    logger.warn('Graceful shutdown timeout — forcing exit');
+    process.exit(1);
+  }, 10000);
+});
+
 // Enhanced graceful shutdown
 const shutdown = async (signal: string) => {
   logger.info({ signal }, '🛑 Shutting down server...');
@@ -743,12 +512,12 @@ const shutdown = async (signal: string) => {
   try {
     // Shutdown session manager (closes all sessions)
     sessionManager.shutdown();
-    
+
     // Clear global references
     globalMCPServer = null;
     globalDelegator = null;
     globalContextRegistry = null;
-    
+
     logger.info('✅ Session cleanup complete');
   } catch (error) {
     logger.error({ error }, 'Error during session cleanup');
@@ -774,7 +543,6 @@ const shutdown = async (signal: string) => {
 
 // Handle shutdown signals
 process.on('SIGINT', () => shutdown('SIGINT'));
-process.on('SIGTERM', () => shutdown('SIGTERM'));
 
 // Handle uncaught exceptions
 process.on('uncaughtException', (error) => {
