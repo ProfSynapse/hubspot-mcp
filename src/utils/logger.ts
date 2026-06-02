@@ -43,9 +43,28 @@ export const createLogger = (config: LogConfig) => {
         'token',
         'access_token',
         'bearer',
-        'req.body.params.arguments.properties.hubspot_access_token'
+        'req.body.params.arguments.properties.hubspot_access_token',
+        // Belt-and-suspenders against an error object that attaches an auth
+        // header (M3 / security S5). `err` is the serialized error key (see
+        // serializers below); `err.message`/`err.stack` are strings that the
+        // function censor scrubs for inline `Bearer <token>` material, while a
+        // nested `Authorization` header object is censored wholesale.
+        'err.config.headers.authorization',
+        'err.config.headers.Authorization',
+        'err.message',
+        'err.stack'
       ],
-      censor: '[REDACTED]'
+      // Path-aware censor: the message/stack paths are free-text that we want
+      // to keep readable, so we scrub only inline `Bearer <token>` material
+      // from them; every other matched path (credentials, auth headers) is
+      // redacted wholesale exactly as before (preserving prior behavior).
+      censor: (value: unknown, path: string[]): unknown => {
+        const leaf = path[path.length - 1];
+        if ((leaf === 'message' || leaf === 'stack') && typeof value === 'string') {
+          return value.replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]');
+        }
+        return '[REDACTED]';
+      }
     }
   };
   
@@ -88,11 +107,27 @@ export const createLogger = (config: LogConfig) => {
 export type SampledLevel = 'warn' | 'error';
 
 /**
+ * The fixed, closed vocabulary of sampler keys. Typing the sampler's `key`
+ * parameter to this union (rather than `string`) enforces at COMPILE TIME that
+ * `stateByKey` can only ever hold these bounded entries — a future caller that
+ * passes a dynamic/interpolated key (e.g. `session-${sessionId}`) becomes a type
+ * error instead of silently reintroducing an unbounded-Map growth leak, the
+ * exact defect class this whole fix removes. To add a key, add it here.
+ */
+export type SamplerKey =
+  | 'session-not-active'
+  | 'session-not-found'
+  | 'invalid-mcp-request'
+  | 'session-capacity'
+  | 'transport-error'
+  | 'uncaught-recoverable';
+
+/**
  * A keyed log sampler: emit at most `maxPerSec` lines per key per rolling
  * second, suppressing the rest, and flush a single "+N suppressed" summary
  * line per key at most once per `summaryMs`.
  */
-export type LogSampler = (key: string, level: SampledLevel, obj: object, msg: string) => void;
+export type LogSampler = (key: SamplerKey, level: SampledLevel, obj: object, msg: string) => void;
 
 interface SamplerOptions {
   maxPerSec?: number;
@@ -144,9 +179,9 @@ export const createLogSampler = (logger: pino.Logger, options: SamplerOptions = 
     ?? (Number(process.env.LOG_SAMPLE_SUMMARY_MS) || 10000);
 
   const WINDOW_MS = 1000;
-  const stateByKey = new Map<string, SamplerKeyState>();
+  const stateByKey = new Map<SamplerKey, SamplerKeyState>();
 
-  return (key: string, level: SampledLevel, obj: object, msg: string): void => {
+  return (key: SamplerKey, level: SampledLevel, obj: object, msg: string): void => {
     const now = Date.now();
 
     let state = stateByKey.get(key);

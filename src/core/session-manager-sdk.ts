@@ -42,7 +42,7 @@ export class SessionManager {
   constructor() {
     // Start periodic cleanup of stale sessions
     this.cleanupInterval = setInterval(() => {
-      this.cleanupStaleSessions();
+      void this.cleanupStaleSessions().catch((error) => logger.error({ err: error }, 'cleanupStaleSessions tick failed'));
     }, 60 * 1000); // Check every minute
   }
 
@@ -52,7 +52,7 @@ export class SessionManager {
     // Clean up existing session if it exists
     if (this.sessions.has(sessionId)) {
       logger.warn({ sessionId }, 'Replacing existing session');
-      this.closeSession(sessionId);
+      void this.closeSession(sessionId).catch((error) => logger.error({ err: error, sessionId }, 'closeSession (replace existing) failed'));
     }
 
     const sessionInfo: SessionInfo = {
@@ -120,7 +120,7 @@ export class SessionManager {
       // Update status
       session.status = 'closed';
     } catch (error) {
-      logger.error({ error, sessionId }, 'Error during session cleanup');
+      logger.error({ err: error, sessionId }, 'Error during session cleanup');
     } finally {
       this.sessions.delete(sessionId);
       logger.debug({ sessionId, remainingSessions: this.sessions.size }, 'Session closed and removed');
@@ -140,7 +140,7 @@ export class SessionManager {
       // in getSession() on every real request. Updating it here prevents
       // stale session cleanup (zombie sessions never expire).
     } catch (error) {
-      logger.error({ error, sessionId }, 'Heartbeat failed, marking session for cleanup');
+      logger.error({ err: error, sessionId }, 'Heartbeat failed, marking session for cleanup');
       session.status = 'closing';
     }
   }
@@ -212,7 +212,7 @@ export class SessionManager {
     // Close all sessions
     const sessionIds = Array.from(this.sessions.keys());
     for (const sessionId of sessionIds) {
-      this.closeSession(sessionId);
+      void this.closeSession(sessionId).catch((error) => logger.error({ err: error, sessionId }, 'closeSession (manager shutdown) failed'));
     }
   }
 }

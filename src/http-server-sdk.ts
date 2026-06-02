@@ -188,7 +188,7 @@ const transports: { [sessionId: string]: StreamableHTTPServerTransport } = new P
     throw new Error('Use sessionManager.createSession() instead');
   },
   deleteProperty(target, sessionId: string) {
-    sessionManager.closeSession(sessionId);
+    void sessionManager.closeSession(sessionId).catch((error) => logger.error({ err: error, sessionId }, 'closeSession (proxy delete) failed'));
     return true;
   }
 });
@@ -221,7 +221,7 @@ const handleMCPPost = async (req: Request, res: Response) => {
         return;
       } else if (session && session.status !== 'active') {
         sampledLog('session-not-active', 'warn', { sessionId, status: session.status }, 'Session not active, cleaning up');
-        sessionManager.closeSession(sessionId);
+        void sessionManager.closeSession(sessionId).catch((error) => logger.error({ err: error, sessionId }, 'closeSession (stale-on-post) failed'));
       } else {
         sampledLog('session-not-found', 'warn', { sessionId }, 'Session not found, client may need to reinitialize');
       }
@@ -292,13 +292,13 @@ const handleMCPPost = async (req: Request, res: Response) => {
     transport.onclose = () => {
       if (newSessionId) {
         logger.debug({ sessionId: newSessionId }, 'Transport closed, cleaning up session');
-        sessionManager.closeSession(newSessionId);
+        void sessionManager.closeSession(newSessionId).catch((error) => logger.error({ err: error, sessionId: newSessionId }, 'closeSession (transport onclose) failed'));
       }
     };
 
     // Add error handler for transport
     transport.onerror = (error) => {
-      sampledLog('transport-error', 'error', { error, sessionId: newSessionId }, 'Transport error occurred');
+      sampledLog('transport-error', 'error', { err: error, sessionId: newSessionId }, 'Transport error occurred');
       if (newSessionId) {
         sessionManager.updateSessionStatus(newSessionId, 'closing');
       }
@@ -315,7 +315,7 @@ const handleMCPPost = async (req: Request, res: Response) => {
       await mcpServer.connect(transport);
       logger.debug('MCP server connected to new transport');
     } catch (connectError) {
-      logger.error({ error: connectError }, 'Failed to connect MCP server to transport');
+      logger.error({ err: connectError }, 'Failed to connect MCP server to transport');
       throw connectError;
     }
 
@@ -334,7 +334,7 @@ const handleMCPPost = async (req: Request, res: Response) => {
     return;
 
   } catch (error) {
-    logger.error({ error, sessionId }, 'Error handling MCP request');
+    logger.error({ err: error, sessionId }, 'Error handling MCP request');
     if (!res.headersSent) {
       res.status(500).json({
         jsonrpc: '2.0',
@@ -383,7 +383,7 @@ const handleMCPGet = async (req: Request, res: Response) => {
     };
 
     const onError = (error: Error) => {
-      logger.error({ error, sessionId }, 'SSE connection error');
+      logger.error({ err: error, sessionId }, 'SSE connection error');
       sessionManager.updateSessionStatus(sessionId, 'closing');
     };
 
@@ -393,7 +393,7 @@ const handleMCPGet = async (req: Request, res: Response) => {
     await session.transport.handleRequest(req, res);
     logger.debug({ sessionId }, 'SSE stream established');
   } catch (error) {
-    logger.error({ error, sessionId }, 'Error handling SSE request');
+    logger.error({ err: error, sessionId }, 'Error handling SSE request');
     sessionManager.updateSessionStatus(sessionId, 'closing');
     if (!res.headersSent) {
       res.status(500).send('Internal server error');
@@ -428,13 +428,13 @@ const handleMCPDelete = async (req: Request, res: Response) => {
     logger.debug({ sessionId }, 'Session termination handled by transport');
 
     // Clean up the session
-    sessionManager.closeSession(sessionId);
+    void sessionManager.closeSession(sessionId).catch((error) => logger.error({ err: error, sessionId }, 'closeSession (session termination) failed'));
 
   } catch (error) {
-    logger.error({ error, sessionId }, 'Error handling session termination');
+    logger.error({ err: error, sessionId }, 'Error handling session termination');
 
     // Ensure session cleanup even on error
-    sessionManager.closeSession(sessionId);
+    void sessionManager.closeSession(sessionId).catch((cleanupError) => logger.error({ err: cleanupError, sessionId }, 'closeSession (session termination error path) failed'));
 
     if (!res.headersSent) {
       res.status(500).send('Error processing session termination');
@@ -492,7 +492,7 @@ if (isDevelopment(config)) {
 try {
   await initializeDatabaseOnStartup();
 } catch (dbError) {
-  logger.error({ error: dbError }, 'Failed to initialize database on startup');
+  logger.error({ err: dbError }, 'Failed to initialize database on startup');
 }
 
 // Crash-hardening state (Change 2 / H2 — see mcp-log-flood-fix-design.md §5).
@@ -576,13 +576,13 @@ function handleUncaught(err: unknown, source: string): void {
   // + hard exit so Railway restarts a clean replica.
   try {
     if (isFatalError(err)) {
-      logger.fatal({ error: err, source }, 'Fatal uncaught error — shutting down');
+      logger.fatal({ err, source }, 'Fatal uncaught error — shutting down');
       shutdown(source);
       return;
     }
 
     // Recoverable: log (sampled, so an error loop can't flood) and continue.
-    sampledLog('uncaught-recoverable', 'error', { error: err, source }, 'Recoverable uncaught error — continuing');
+    sampledLog('uncaught-recoverable', 'error', { err, source }, 'Recoverable uncaught error — continuing');
 
     // Circuit breaker: count recoverable errors in a rolling window.
     const now = Date.now();
@@ -647,13 +647,13 @@ const shutdown = async (signal: string) => {
 
     logger.info('✅ Session cleanup complete');
   } catch (error) {
-    logger.error({ error }, 'Error during session cleanup');
+    logger.error({ err: error }, 'Error during session cleanup');
   }
 
   // Close HTTP server
   server.close((err) => {
     if (err) {
-      logger.error({ error: err }, 'Error closing HTTP server');
+      logger.error({ err }, 'Error closing HTTP server');
       process.exit(1);
     } else {
       logger.info('✅ Server shutdown complete');
