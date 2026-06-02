@@ -280,6 +280,70 @@ describe('SessionManager', () => {
       // Session should have been auto-cleaned
       expect(sm.getSessionCount()).toBe(0);
     });
+
+    // ── T8: re-entrancy guard (Change 4 / H3, mcp-log-flood-fix-design.md §7) ─
+    //
+    // cleanupStaleSessions awaits closeSession per stale id; if a second tick
+    // fires while the first pass is still closing, the cleanupRunning guard must
+    // early-return so the same stale set is not enumerated and closed twice.
+
+    it('re-entrancy guard: a second concurrent call is a no-op while the first is in flight', async () => {
+      // Make closeSession suspend mid-pass: mcpServer.close returns a promise we
+      // control. While the first cleanup is awaiting it, fire a second cleanup —
+      // the guard must make it return immediately without touching the session.
+      let releaseClose!: () => void;
+      const closeGate = new Promise<void>((resolve) => {
+        releaseClose = resolve;
+      });
+
+      const deps = createMockDeps();
+      // closeSession awaits session.mcpServer.close?.() — gate it.
+      deps.mcpServer.close = jest.fn(() => closeGate);
+
+      sm.createSession('s1', deps.transport, deps.mcpServer, deps.eventStore);
+      sm.updateSessionStatus('s1', 'closing'); // makes it stale immediately
+
+      // First pass — do NOT await; it suspends inside closeSession at the gate.
+      const firstPass = sm.cleanupStaleSessions();
+      // Let it run up to the awaited mcpServer.close.
+      await Promise.resolve();
+
+      // eventStore.cleanupStream is called once by the in-flight closeSession.
+      expect(deps.eventStore.cleanupStream).toHaveBeenCalledTimes(1);
+
+      // Second pass while the first is suspended — guard must early-return.
+      await sm.cleanupStaleSessions();
+
+      // No second close attempt on the same session: cleanupStream still 1.
+      expect(deps.eventStore.cleanupStream).toHaveBeenCalledTimes(1);
+
+      // Release the gate and let the first pass finish.
+      releaseClose();
+      await firstPass;
+
+      expect(sm.getSessionCount()).toBe(0);
+      expect(deps.eventStore.cleanupStream).toHaveBeenCalledTimes(1);
+    });
+
+    it('re-entrancy guard resets after a pass completes (next tick runs normally)', async () => {
+      const deps1 = createMockDeps();
+      sm.createSession('s1', deps1.transport, deps1.mcpServer, deps1.eventStore);
+      sm.updateSessionStatus('s1', 'closing');
+
+      // First pass completes fully (no gating).
+      await sm.cleanupStaleSessions();
+      expect(sm.getSessionCount()).toBe(0);
+
+      // A fresh stale session on a later tick must still be cleaned — proving
+      // the guard was reset in the finally block, not stuck true.
+      const deps2 = createMockDeps();
+      sm.createSession('s2', deps2.transport, deps2.mcpServer, deps2.eventStore);
+      sm.updateSessionStatus('s2', 'closing');
+
+      await sm.cleanupStaleSessions();
+      expect(sm.getSessionCount()).toBe(0);
+      expect(deps2.eventStore.cleanupStream).toHaveBeenCalledWith('s2');
+    });
   });
 
   // ── getSession ──────────────────────────────────────────────────────────
