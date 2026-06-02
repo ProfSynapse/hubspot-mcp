@@ -200,21 +200,26 @@ Node best practice says an `uncaughtException` *can* leave the process in an und
 Introduce an **error-fatality classifier** that distinguishes:
 
 - **FATAL (must exit):** errors that indicate the process is genuinely unrecoverable —
-  - `EADDRINUSE` / listen failures (the HTTP server can't serve).
-  - Out-of-memory (`ERR_*` heap signals, `RangeError: ... heap`).
-  - Errors thrown **before** the server is listening (startup failures — `globalMCPServer`/singleton init, DB init).
-  - A configurable explicit allowlist of fatal `error.code`s.
+  - **Pre-listen:** any uncaught error while `!serverListening` (the `serverListening` flag is set `true` only inside the `app.listen()` callback). An error before we accept connections is a boot failure; staying up would black-hole traffic, so we exit and let Railway retry.
+  - **Bind-class errno:** `err.code ∈ { EADDRINUSE, EACCES, EADDRNOTAVAIL }` — the port/address cannot be served (in use / privileged / not assignable). Unrecoverable in-process.
+  - **Heap-OOM:** `err instanceof RangeError` whose message matches `/heap|out of memory/i`. **Best-effort only** — true V8 heap exhaustion usually aborts the process directly without a catchable error, so this branch fires only for the softer explicit-`RangeError` cases; the circuit breaker (below) is the real backstop for a memory-leak-driven error storm.
+  - *(The earlier "configurable allowlist of fatal codes" is realized concretely as the bind-class set above; no separate config knob ships.)*
 - **RECOVERABLE (log + continue):** everything else once the server is listening — transport errors, per-session failures, HubSpot API hiccups, JSON-RPC handling errors that escaped a handler.
+- **Non-Error reason guard (correctness):** `unhandledRejection`'s `reason` is **not** guaranteed to be an `Error` (a promise may reject with a string, number, OR a plain object). As shipped (`http-server-sdk.ts:532`), the classifier guards with **`if (!(err instanceof Error)) return false`** (→ RECOVERABLE post-listen). This means **all non-`Error` reasons are recoverable — strings, numbers, *and* plain objects alike** — and only genuine `Error` instances are classified by `.code` / `RangeError` inspection. Note the consequence for tests: a plain object such as `{ code: 'EADDRINUSE' }` is **RECOVERABLE**, not fatal, because it is not an `Error` instance, so its `.code` is never read. The guard sits *after* the pre-listen check (which returns fatal first) and *before* any `.code`/`.message` dereference, so the classifier never touches a property on a non-`Error` value and can never itself throw. Without it, a throw inside the classifier would surface as a **new** `uncaughtException`, re-entering the handler (recursion hazard).
 
 **Behavior:**
 
-| Signal | Server not yet listening | Server listening + classified RECOVERABLE | Server listening + classified FATAL |
-|--------|--------------------------|-------------------------------------------|-------------------------------------|
-| `uncaughtException` | `fatal` log → `shutdown()` → exit (startup must fail loudly) | `error` log (sampled key `uncaught-recoverable`), **do NOT exit**; increment a crash-rate counter | `fatal` log → `shutdown()` → exit |
-| `unhandledRejection` | same | `error` log (sampled), **do NOT exit** | `fatal` log → `shutdown()` → exit |
+Both signals funnel into the shared `handleUncaught(err, source)`; the matrix below is the classification outcome, not two separate code paths:
 
-- **DECISION — crash-rate circuit breaker (anti-thrash guard):** keep a rolling count of *recoverable* uncaught errors. If it exceeds a threshold (default `UNCAUGHT_FATAL_THRESHOLD = 25` within `UNCAUGHT_WINDOW_MS = 60000`), treat the situation as systemic and *then* `shutdown()` + exit (let Railway restart) — so we never spin forever swallowing a tight error loop, but we also don't exit on the first transient. This bounds both failure modes: occasional errors are absorbed; a genuine wedge still triggers a controlled restart.
-- **CONSTRAINT C2 preserved:** `SIGTERM` (`:496-506`) and `SIGINT`→`shutdown` (`:545`) are **unchanged**. Only the two unhandled-error handlers change. Intentional shutdown still drains gracefully.
+| Signal (via `handleUncaught`) | Server not yet listening | Server listening + classified RECOVERABLE | Server listening + classified FATAL |
+|--------|--------------------------|-------------------------------------------|-------------------------------------|
+| `uncaughtException` | `fatal` log → `shutdown()` → exit (startup must fail loudly) | `error` log (sampled key `uncaught-recoverable`), **do NOT exit**; increment the crash-rate counter (breaker may trip — see below) | `fatal` log → `shutdown()` → exit |
+| `unhandledRejection` | same (non-Error reason guard makes pre-listen classification safe) | `error` log (sampled), **do NOT exit** | `fatal` log → `shutdown()` → exit |
+
+- **DECISION — single funnel:** both `process.on('uncaughtException')` and `process.on('unhandledRejection')` route into one `handleUncaught(err, source)` so classification + breaker bookkeeping is single-sourced (cleaner than the per-handler sketch the table implies).
+- **DECISION — crash-rate circuit breaker (anti-thrash guard):** keep a rolling count of *recoverable* uncaught errors. If it exceeds a threshold (default `UNCAUGHT_FATAL_THRESHOLD = 25` within `UNCAUGHT_WINDOW_MS = 60000`, rolling-window reset mirroring the sampler), treat the situation as systemic and *then* tear down (let Railway restart) — so we never spin forever swallowing a tight error loop, but we also don't exit on the first transient. **As shipped, the breaker path calls `shutdown('recoverable-crash-rate')`** (graceful drain). A direct `process.exit(1)` was also reviewed and is acceptable — for an already-wedged process direct-exit is arguably safer (a starved event loop could hang inside `shutdown()`), so if the drain is ever observed to hang on the wedged path, switching this one call to direct-exit is a sanctioned follow-up. Either way, a **terminal `fatal` line is logged FIRST and is NOT routed through the sampler** — a restart cause must never be suppressed.
+- **DECISION — handler re-entrancy guard (committed `353180d`):** the body of `handleUncaught` is wrapped in `try/catch`; if classification, sampling, or breaker bookkeeping itself throws, a last-resort `console.error` + `process.exit(1)` fires rather than letting the throw re-enter the handler. This closes the recursion class the non-Error guard also defends against — belt and suspenders on the one path where a bug would otherwise be self-amplifying.
+- **CONSTRAINT C2 preserved:** `SIGTERM` (`:496-506`) and `SIGINT`→`shutdown` (`:545`) are **unchanged**. Only the two unhandled-error handlers change (now via the shared `handleUncaught`). Intentional shutdown still drains gracefully.
 
 ### 5.4 Why this is safe given C1
 
