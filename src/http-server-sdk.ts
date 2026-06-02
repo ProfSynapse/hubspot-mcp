@@ -542,6 +542,10 @@ function isFatalError(err: unknown): boolean {
   }
 
   // Out-of-memory / heap exhaustion — the process is unrecoverable.
+  // BEST-EFFORT ONLY: true V8 heap exhaustion usually aborts the process
+  // directly without a catchable error, so this branch fires mainly for the
+  // softer explicit-RangeError cases. The circuit breaker below is the real
+  // backstop for a memory-leak-driven error storm.
   if (err instanceof RangeError && /heap|out of memory/i.test(err.message)) {
     return true;
   }
@@ -566,29 +570,42 @@ function isFatalError(err: unknown): boolean {
  * @param source - which handler fired ('uncaughtException' | 'unhandledRejection')
  */
 function handleUncaught(err: unknown, source: string): void {
-  if (isFatalError(err)) {
-    logger.fatal({ error: err, source }, 'Fatal uncaught error — shutting down');
-    shutdown(source);
-    return;
-  }
+  // Wrap the whole body: a throw inside the sampler or breaker bookkeeping
+  // would otherwise become a NEW uncaughtException and re-enter this handler
+  // (recursion). Last-resort: console.error (logger may itself be implicated)
+  // + hard exit so Railway restarts a clean replica.
+  try {
+    if (isFatalError(err)) {
+      logger.fatal({ error: err, source }, 'Fatal uncaught error — shutting down');
+      shutdown(source);
+      return;
+    }
 
-  // Recoverable: log (sampled, so an error loop can't flood) and continue.
-  sampledLog('uncaught-recoverable', 'error', { error: err, source }, 'Recoverable uncaught error — continuing');
+    // Recoverable: log (sampled, so an error loop can't flood) and continue.
+    sampledLog('uncaught-recoverable', 'error', { error: err, source }, 'Recoverable uncaught error — continuing');
 
-  // Circuit breaker: count recoverable errors in a rolling window.
-  const now = Date.now();
-  if (now - recoverableCrashWindowStart >= UNCAUGHT_WINDOW_MS) {
-    recoverableCrashWindowStart = now;
-    recoverableCrashCount = 0;
-  }
-  recoverableCrashCount++;
+    // Circuit breaker: count recoverable errors in a rolling window.
+    const now = Date.now();
+    if (now - recoverableCrashWindowStart >= UNCAUGHT_WINDOW_MS) {
+      recoverableCrashWindowStart = now;
+      recoverableCrashCount = 0;
+    }
+    recoverableCrashCount++;
 
-  if (recoverableCrashCount > UNCAUGHT_FATAL_THRESHOLD) {
-    logger.fatal(
-      { count: recoverableCrashCount, windowMs: UNCAUGHT_WINDOW_MS, source },
-      'Recoverable crash rate exceeded threshold — shutting down (systemic failure)'
-    );
-    shutdown('recoverable-crash-rate');
+    if (recoverableCrashCount > UNCAUGHT_FATAL_THRESHOLD) {
+      // Terminal fatal: log directly (NOT via the sampler — a restart cause
+      // must never be suppressed) so the reason is visible in Railway.
+      logger.fatal(
+        { count: recoverableCrashCount, windowMs: UNCAUGHT_WINDOW_MS, source },
+        'Recoverable crash rate exceeded threshold — shutting down (systemic failure)'
+      );
+      shutdown('recoverable-crash-rate');
+    }
+  } catch (handlerError) {
+    // The handler itself failed — do not risk re-entrancy. Bail hard.
+    // eslint-disable-next-line no-console
+    console.error('handleUncaught failed; forcing exit', { handlerError, source });
+    process.exit(1);
   }
 }
 
