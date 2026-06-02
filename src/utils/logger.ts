@@ -43,9 +43,28 @@ export const createLogger = (config: LogConfig) => {
         'token',
         'access_token',
         'bearer',
-        'req.body.params.arguments.properties.hubspot_access_token'
+        'req.body.params.arguments.properties.hubspot_access_token',
+        // Belt-and-suspenders against an error object that attaches an auth
+        // header (M3 / security S5). `err` is the serialized error key (see
+        // serializers below); `err.message`/`err.stack` are strings that the
+        // function censor scrubs for inline `Bearer <token>` material, while a
+        // nested `Authorization` header object is censored wholesale.
+        'err.config.headers.authorization',
+        'err.config.headers.Authorization',
+        'err.message',
+        'err.stack'
       ],
-      censor: '[REDACTED]'
+      // Path-aware censor: the message/stack paths are free-text that we want
+      // to keep readable, so we scrub only inline `Bearer <token>` material
+      // from them; every other matched path (credentials, auth headers) is
+      // redacted wholesale exactly as before (preserving prior behavior).
+      censor: (value: unknown, path: string[]): unknown => {
+        const leaf = path[path.length - 1];
+        if ((leaf === 'message' || leaf === 'stack') && typeof value === 'string') {
+          return value.replace(/Bearer\s+\S+/gi, 'Bearer [REDACTED]');
+        }
+        return '[REDACTED]';
+      }
     }
   };
   
@@ -76,6 +95,125 @@ export const createLogger = (config: LogConfig) => {
   }
   
   return pino(pinoConfig);
+};
+
+/**
+ * Levels the log sampler accepts. Narrowed deliberately to the burst-prone
+ * reject/error paths that route through the sampler — info/debug lifecycle
+ * lines are demoted (and suppressed in prod), and fatal is the crash path
+ * handled separately. A narrow union turns an accidental sampledLog(..,'info',..)
+ * into a compile error rather than a silent mis-level.
+ */
+export type SampledLevel = 'warn' | 'error';
+
+/**
+ * The fixed, closed vocabulary of sampler keys. Typing the sampler's `key`
+ * parameter to this union (rather than `string`) enforces at COMPILE TIME that
+ * `stateByKey` can only ever hold these bounded entries — a future caller that
+ * passes a dynamic/interpolated key (e.g. `session-${sessionId}`) becomes a type
+ * error instead of silently reintroducing an unbounded-Map growth leak, the
+ * exact defect class this whole fix removes. To add a key, add it here.
+ */
+export type SamplerKey =
+  | 'session-not-active'
+  | 'session-not-found'
+  | 'invalid-mcp-request'
+  | 'session-capacity'
+  | 'transport-error'
+  | 'uncaught-recoverable';
+
+/**
+ * A keyed log sampler: emit at most `maxPerSec` lines per key per rolling
+ * second, suppressing the rest, and flush a single "+N suppressed" summary
+ * line per key at most once per `summaryMs`.
+ */
+export type LogSampler = (key: SamplerKey, level: SampledLevel, obj: object, msg: string) => void;
+
+interface SamplerOptions {
+  maxPerSec?: number;
+  summaryMs?: number;
+}
+
+interface SamplerKeyState {
+  windowStart: number;   // start of the current rolling-second window
+  count: number;         // lines emitted in the current window
+  suppressed: number;    // lines dropped since the last summary flush
+  lastSummaryAt: number; // when the last suppression summary was emitted
+}
+
+/**
+ * Create a dependency-free, in-process token-bucket log sampler.
+ *
+ * Defends the error/reject log path against a reconnect/churn storm: under H1
+ * every rejected attempt would otherwise log one line, sailing past the HTTP
+ * rate limiter (which is configured with skipFailedRequests:true and therefore
+ * does NOT throttle failed requests) and tripping Railway's 500 logs/sec cap.
+ * A per-second cap per key bounds output regardless of input rate.
+ *
+ * Semantics (see docs/architecture/mcp-log-flood-fix-design.md §4.5):
+ * - Rolling-second window per key: while `count < maxPerSec`, emit and
+ *   increment; otherwise increment a per-key `suppressed` counter.
+ * - First line of each fresh second always emits (count resets to 0), so a
+ *   single isolated rejection is never hidden.
+ * - Once per `summaryMs` per key, if anything was suppressed, emit ONE summary
+ *   line at the same level reporting the suppressed count, then reset it. The
+ *   summary is emitted directly (unconditional — it is already bounded to ≤1
+ *   per summaryMs per key) and is evaluated at the TOP of each call so its
+ *   count reflects suppression accrued BEFORE the current line.
+ * - Lazy flush (no setInterval): a background timer would itself be an
+ *   uncleared handle — the exact orphan-interval class of defect this fix
+ *   removes elsewhere. Under a storm the next call is immediate; in a quiet
+ *   tail the residual count is small by definition.
+ *
+ * Knobs are read once at construction, env-overridable, with safe defaults so
+ * no config change is required to deploy.
+ *
+ * @param logger - the Pino logger to emit through (not wrapped or replaced)
+ * @param options - optional overrides for the per-second cap and summary cadence
+ * @returns a `sampledLog(key, level, obj, msg)` function
+ */
+export const createLogSampler = (logger: pino.Logger, options: SamplerOptions = {}): LogSampler => {
+  const maxPerSec = options.maxPerSec
+    ?? (Number(process.env.LOG_SAMPLE_MAX_PER_SEC) || 5);
+  const summaryMs = options.summaryMs
+    ?? (Number(process.env.LOG_SAMPLE_SUMMARY_MS) || 10000);
+
+  const WINDOW_MS = 1000;
+  const stateByKey = new Map<SamplerKey, SamplerKeyState>();
+
+  return (key: SamplerKey, level: SampledLevel, obj: object, msg: string): void => {
+    const now = Date.now();
+
+    let state = stateByKey.get(key);
+    if (!state) {
+      state = { windowStart: now, count: 0, suppressed: 0, lastSummaryAt: now };
+      stateByKey.set(key, state);
+    }
+
+    // Flush a suppression summary first, so its count reflects what was
+    // suppressed BEFORE the current line is considered.
+    if (state.suppressed > 0 && now - state.lastSummaryAt >= summaryMs) {
+      logger[level](
+        { key, suppressed: state.suppressed, windowMs: summaryMs },
+        `Suppressed ${state.suppressed} repeated ${key} log lines`
+      );
+      state.suppressed = 0;
+      state.lastSummaryAt = now;
+    }
+
+    // Roll the per-second window forward.
+    if (now - state.windowStart >= WINDOW_MS) {
+      state.windowStart = now;
+      state.count = 0;
+    }
+
+    if (state.count < maxPerSec) {
+      state.count++;
+      logger[level](obj, msg);
+    } else {
+      state.suppressed++;
+    }
+  };
 };
 
 // Request logging middleware

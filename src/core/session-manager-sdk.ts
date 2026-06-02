@@ -35,11 +35,14 @@ export class SessionManager {
   private readonly SESSION_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
   private readonly HEARTBEAT_INTERVAL_MS = 30 * 1000; // 30 seconds
   private cleanupInterval: NodeJS.Timeout;
+  // Re-entrancy guard: prevents a slow cleanup pass from overlapping the next
+  // 60s tick (Change 4 / H3 — see mcp-log-flood-fix-design.md §7).
+  private cleanupRunning = false;
 
   constructor() {
     // Start periodic cleanup of stale sessions
     this.cleanupInterval = setInterval(() => {
-      this.cleanupStaleSessions();
+      void this.cleanupStaleSessions().catch((error) => logger.error({ err: error }, 'cleanupStaleSessions tick failed'));
     }, 60 * 1000); // Check every minute
   }
 
@@ -49,7 +52,7 @@ export class SessionManager {
     // Clean up existing session if it exists
     if (this.sessions.has(sessionId)) {
       logger.warn({ sessionId }, 'Replacing existing session');
-      this.closeSession(sessionId);
+      void this.closeSession(sessionId).catch((error) => logger.error({ err: error, sessionId }, 'closeSession (replace existing) failed'));
     }
 
     const sessionInfo: SessionInfo = {
@@ -67,7 +70,7 @@ export class SessionManager {
     }, this.HEARTBEAT_INTERVAL_MS);
 
     this.sessions.set(sessionId, sessionInfo);
-    logger.info({ sessionId, totalSessions: this.sessions.size }, 'Session created');
+    logger.debug({ sessionId, totalSessions: this.sessions.size }, 'Session created');
   }
 
   getSession(sessionId: string): SessionInfo | undefined {
@@ -92,7 +95,7 @@ export class SessionManager {
     const session = this.sessions.get(sessionId);
     if (!session) return;
 
-    logger.info({ sessionId }, 'Closing session');
+    logger.debug({ sessionId }, 'Closing session');
 
     try {
       // Clear heartbeat
@@ -117,10 +120,10 @@ export class SessionManager {
       // Update status
       session.status = 'closed';
     } catch (error) {
-      logger.error({ error, sessionId }, 'Error during session cleanup');
+      logger.error({ err: error, sessionId }, 'Error during session cleanup');
     } finally {
       this.sessions.delete(sessionId);
-      logger.info({ sessionId, remainingSessions: this.sessions.size }, 'Session closed and removed');
+      logger.debug({ sessionId, remainingSessions: this.sessions.size }, 'Session closed and removed');
     }
   }
 
@@ -137,29 +140,41 @@ export class SessionManager {
       // in getSession() on every real request. Updating it here prevents
       // stale session cleanup (zombie sessions never expire).
     } catch (error) {
-      logger.error({ error, sessionId }, 'Heartbeat failed, marking session for cleanup');
+      logger.error({ err: error, sessionId }, 'Heartbeat failed, marking session for cleanup');
       session.status = 'closing';
     }
   }
 
-  cleanupStaleSessions(): void {
-    const now = Date.now();
-    const staleSessions: string[] = [];
-
-    for (const [sessionId, session] of this.sessions.entries()) {
-      const inactiveTime = now - session.lastActivity;
-
-      if (inactiveTime > this.SESSION_TIMEOUT_MS || session.status === 'closing') {
-        staleSessions.push(sessionId);
-      }
+  async cleanupStaleSessions(): Promise<void> {
+    // Re-entrancy guard (Change 4 / H3): if a previous pass is still closing
+    // sessions when the next 60s tick fires, skip — otherwise overlapping ticks
+    // could both enumerate and both closeSession the same stale set.
+    if (this.cleanupRunning) {
+      return;
     }
+    this.cleanupRunning = true;
 
-    if (staleSessions.length > 0) {
-      logger.info({ count: staleSessions.length, sessions: staleSessions }, 'Cleaning up stale sessions');
+    try {
+      const now = Date.now();
+      const staleSessions: string[] = [];
 
-      for (const sessionId of staleSessions) {
-        this.closeSession(sessionId);
+      for (const [sessionId, session] of this.sessions.entries()) {
+        const inactiveTime = now - session.lastActivity;
+
+        if (inactiveTime > this.SESSION_TIMEOUT_MS || session.status === 'closing') {
+          staleSessions.push(sessionId);
+        }
       }
+
+      if (staleSessions.length > 0) {
+        logger.info({ count: staleSessions.length, sessions: staleSessions }, 'Cleaning up stale sessions');
+
+        for (const sessionId of staleSessions) {
+          await this.closeSession(sessionId);
+        }
+      }
+    } finally {
+      this.cleanupRunning = false;
     }
   }
 
@@ -197,7 +212,7 @@ export class SessionManager {
     // Close all sessions
     const sessionIds = Array.from(this.sessions.keys());
     for (const sessionId of sessionIds) {
-      this.closeSession(sessionId);
+      void this.closeSession(sessionId).catch((error) => logger.error({ err: error, sessionId }, 'closeSession (manager shutdown) failed'));
     }
   }
 }

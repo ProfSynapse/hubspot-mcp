@@ -144,6 +144,10 @@ jest.unstable_mockModule('../src/utils/logger.js', () => ({
     debug: noopFn,
     fatal: noopFn,
   })),
+  // http-server-sdk.ts also imports createLogSampler; the mock must export it
+  // (an unmocked named export makes the ESM linker throw). Return a no-op
+  // sampler matching the (key, level, obj, msg) => void signature.
+  createLogSampler: jest.fn(() => noopFn),
 }));
 
 // ── Import after all mocks ──────────────────────────────────────────────────
@@ -230,7 +234,11 @@ describe('HTTP Server SDK (http-server-sdk.ts)', () => {
       expect(res.body.error.message).toMatch(/not an initialization request/i);
     });
 
-    it('should reject request with invalid/expired session ID (400)', async () => {
+    it('should reject request with unknown/expired session ID (404, one re-init signal)', async () => {
+      // Change 3 / H1: an unknown session record returns 404 / -32001
+      // 'Session not found' to match the SDK's validateSession mismatch path,
+      // so the client gets ONE consistent re-initialize signal. The status
+      // code is the load-bearing signal; error.data is belt-and-suspenders.
       const res = await request(app)
         .post('/mcp')
         .set('Content-Type', 'application/json')
@@ -240,11 +248,12 @@ describe('HTTP Server SDK (http-server-sdk.ts)', () => {
           id: 1,
           method: 'tools/list',
         })
-        .expect(400);
+        .expect(404);
 
       expect(res.body.jsonrpc).toBe('2.0');
-      expect(res.body.error.code).toBe(-32000);
-      expect(res.body.error.message).toMatch(/invalid or expired/i);
+      expect(res.body.error.code).toBe(-32001);
+      expect(res.body.error.message).toMatch(/session not found/i);
+      expect(res.body.error.data).toEqual({ reason: 'session_not_found', action: 'reinitialize' });
     });
   });
 
@@ -499,7 +508,8 @@ describe('HTTP Server SDK (http-server-sdk.ts)', () => {
       const afterHealth = await request(app).get('/health').expect(200);
       expect(afterHealth.body.sessions.total).toBeLessThan(countBefore);
 
-      // Terminated session should be rejected
+      // Terminated session should be rejected with the 404 re-init signal
+      // (Change 3 / H1 — unknown session record → 404 / -32001).
       const postDelete = await request(app)
         .post('/mcp')
         .set('Content-Type', 'application/json')
@@ -509,9 +519,10 @@ describe('HTTP Server SDK (http-server-sdk.ts)', () => {
           id: 2,
           method: 'tools/list',
         })
-        .expect(400);
+        .expect(404);
 
-      expect(postDelete.body.error.message).toMatch(/invalid or expired/i);
+      expect(postDelete.body.error.code).toBe(-32001);
+      expect(postDelete.body.error.message).toMatch(/session not found/i);
     });
 
     it('session closeSession calls mcpServer.close', async () => {
@@ -585,6 +596,126 @@ describe('HTTP Server SDK (http-server-sdk.ts)', () => {
         .expect(200);
 
       expect(res.headers['access-control-allow-origin']).toBe('*');
+    });
+  });
+
+  // ── T2: session-not-found code split (Change 3 / H1) ──────────────────
+  //
+  // The auditor flagged that the 404/-32001 (unknown session RECORD) vs
+  // 400/-32000 (header-absent / non-init) split must be exercised BOTH ways,
+  // not just asserted once. The unknown-record→404 case is covered above; here
+  // we pin the contrast directly so a future regression that collapses the two
+  // paths to one code is caught.
+
+  describe('T2 — session-not-found vs bad-request code split', () => {
+    it('unknown session RECORD (header present) → 404 / -32001 with reinitialize action', async () => {
+      const res = await request(app)
+        .post('/mcp')
+        .set('Content-Type', 'application/json')
+        .set('mcp-session-id', 'unknown-but-well-formed')
+        .send({ jsonrpc: '2.0', id: 7, method: 'tools/list' })
+        .expect(404);
+
+      expect(res.body.error.code).toBe(-32001);
+      expect(res.body.error.message).toMatch(/session not found/i);
+      expect(res.body.error.data).toEqual({ reason: 'session_not_found', action: 'reinitialize' });
+    });
+
+    it('NO session header on a non-init POST → 400 / -32000 (genuine bad request, unchanged)', async () => {
+      const res = await request(app)
+        .post('/mcp')
+        .set('Content-Type', 'application/json')
+        .send({ jsonrpc: '2.0', id: 8, method: 'tools/list' })
+        .expect(400);
+
+      expect(res.body.error.code).toBe(-32000);
+      expect(res.body.error.message).toMatch(/not an initialization request/i);
+      // The 400 path must NOT carry the reinitialize action (it is not a
+      // session-loss signal — it is a malformed request).
+      expect(res.body.error.data).toBeUndefined();
+    });
+
+    it('the two reject paths return DISTINCT status codes (404 != 400)', async () => {
+      const unknownRecord = await request(app)
+        .post('/mcp')
+        .set('mcp-session-id', 'ghost')
+        .send({ jsonrpc: '2.0', id: 9, method: 'tools/list' });
+
+      const noHeader = await request(app)
+        .post('/mcp')
+        .send({ jsonrpc: '2.0', id: 10, method: 'tools/list' });
+
+      expect(unknownRecord.status).toBe(404);
+      expect(noHeader.status).toBe(400);
+      expect(unknownRecord.status).not.toBe(noHeader.status);
+    });
+  });
+
+  // ── T3: churn does not wedge (responsiveness under open/close load) ───────
+  //
+  // Drive a burst of session open + terminate cycles and interleave /health
+  // polls. /health must keep returning 200 throughout — i.e. the event loop is
+  // not starved and the server stays responsive under churn. (With the SDK
+  // mocked this is a logic-level responsiveness check, not a real load test;
+  // the production-scale assertion lives in the design's acceptance target.)
+
+  describe('T3 — churn does not wedge the server', () => {
+    it('stays responsive (/health 200) across many rapid open/close cycles', async () => {
+      const CYCLES = 50;
+      for (let i = 0; i < CYCLES; i++) {
+        const init = await request(app)
+          .post('/mcp')
+          .set('Content-Type', 'application/json')
+          .send({
+            jsonrpc: '2.0',
+            id: i,
+            method: 'initialize',
+            params: {
+              protocolVersion: '2025-03-26',
+              capabilities: {},
+              clientInfo: { name: `churn-${i}`, version: '1.0.0' },
+            },
+          });
+        expect(init.status).toBe(200);
+        const sid = init.headers['mcp-session-id'] as string;
+
+        // Terminate it.
+        await request(app).delete('/mcp').set('mcp-session-id', sid);
+
+        // Interleave a health poll every few cycles — must stay 200.
+        if (i % 10 === 0) {
+          const health = await request(app).get('/health');
+          expect(health.status).toBe(200);
+          expect(health.body.status).toBe('healthy');
+        }
+      }
+
+      // Final health check: server still responsive.
+      const final = await request(app).get('/health').expect(200);
+      expect(final.body.status).toBe('healthy');
+    });
+  });
+
+  // ── T6: SIGTERM graceful shutdown is unchanged (C2 regression) ────────────
+  //
+  // Change 2 must NOT have weakened the intentional-shutdown path. We cannot
+  // actually send SIGTERM (it would kill the jest worker), so we assert the
+  // contract structurally: a SIGTERM listener is registered, and the
+  // uncaughtException/unhandledRejection handlers Change 2 modified are ALSO
+  // present — i.e. Change 2 added crash handling without removing C2's drain.
+
+  describe('T6 — SIGTERM graceful shutdown preserved (C2)', () => {
+    it('a SIGTERM listener is registered (graceful drain path intact)', () => {
+      expect(process.listenerCount('SIGTERM')).toBeGreaterThan(0);
+    });
+
+    it('a SIGINT listener is registered (shutdown path intact)', () => {
+      expect(process.listenerCount('SIGINT')).toBeGreaterThan(0);
+    });
+
+    it('uncaughtException / unhandledRejection handlers are registered (Change 2)', () => {
+      expect(process.listenerCount('uncaughtException')).toBeGreaterThan(0);
+      expect(process.listenerCount('unhandledRejection')).toBeGreaterThan(0);
     });
   });
 
