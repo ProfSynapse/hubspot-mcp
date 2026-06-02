@@ -1,5 +1,8 @@
 # Use the official Node.js runtime as base image
-FROM node:18-alpine
+# Node 24 = Active LTS (codename "Krypton"), EOL 2028-04-30. Pin the major tag
+# (not an exact patch) so the image absorbs Alpine/Node CVE patches under the
+# same 24-alpine tag — dependency reproducibility is covered by package-lock.json.
+FROM node:24-alpine
 
 # Set working directory
 WORKDIR /app
