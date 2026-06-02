@@ -144,6 +144,10 @@ jest.unstable_mockModule('../src/utils/logger.js', () => ({
     debug: noopFn,
     fatal: noopFn,
   })),
+  // http-server-sdk.ts also imports createLogSampler; the mock must export it
+  // (an unmocked named export makes the ESM linker throw). Return a no-op
+  // sampler matching the (key, level, obj, msg) => void signature.
+  createLogSampler: jest.fn(() => noopFn),
 }));
 
 // ── Import after all mocks ──────────────────────────────────────────────────
@@ -230,7 +234,11 @@ describe('HTTP Server SDK (http-server-sdk.ts)', () => {
       expect(res.body.error.message).toMatch(/not an initialization request/i);
     });
 
-    it('should reject request with invalid/expired session ID (400)', async () => {
+    it('should reject request with unknown/expired session ID (404, one re-init signal)', async () => {
+      // Change 3 / H1: an unknown session record returns 404 / -32001
+      // 'Session not found' to match the SDK's validateSession mismatch path,
+      // so the client gets ONE consistent re-initialize signal. The status
+      // code is the load-bearing signal; error.data is belt-and-suspenders.
       const res = await request(app)
         .post('/mcp')
         .set('Content-Type', 'application/json')
@@ -240,11 +248,12 @@ describe('HTTP Server SDK (http-server-sdk.ts)', () => {
           id: 1,
           method: 'tools/list',
         })
-        .expect(400);
+        .expect(404);
 
       expect(res.body.jsonrpc).toBe('2.0');
-      expect(res.body.error.code).toBe(-32000);
-      expect(res.body.error.message).toMatch(/invalid or expired/i);
+      expect(res.body.error.code).toBe(-32001);
+      expect(res.body.error.message).toMatch(/session not found/i);
+      expect(res.body.error.data).toEqual({ reason: 'session_not_found', action: 'reinitialize' });
     });
   });
 
@@ -499,7 +508,8 @@ describe('HTTP Server SDK (http-server-sdk.ts)', () => {
       const afterHealth = await request(app).get('/health').expect(200);
       expect(afterHealth.body.sessions.total).toBeLessThan(countBefore);
 
-      // Terminated session should be rejected
+      // Terminated session should be rejected with the 404 re-init signal
+      // (Change 3 / H1 — unknown session record → 404 / -32001).
       const postDelete = await request(app)
         .post('/mcp')
         .set('Content-Type', 'application/json')
@@ -509,9 +519,10 @@ describe('HTTP Server SDK (http-server-sdk.ts)', () => {
           id: 2,
           method: 'tools/list',
         })
-        .expect(400);
+        .expect(404);
 
-      expect(postDelete.body.error.message).toMatch(/invalid or expired/i);
+      expect(postDelete.body.error.code).toBe(-32001);
+      expect(postDelete.body.error.message).toMatch(/session not found/i);
     });
 
     it('session closeSession calls mcpServer.close', async () => {
