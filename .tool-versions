@@ -1,1 +1,2 @@
-nodejs 24
+# asdf requires an exact version string (no fuzzy-match); keep on the current 24.x LTS patch.
+nodejs 24.16.0
