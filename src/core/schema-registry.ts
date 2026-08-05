@@ -56,7 +56,12 @@ export const DOMAIN_CONFIGS: Record<string, DomainConfig> = {
     description: 'HubSpot product catalog management with search and retrieval'
   },
   Properties: {
-    operations: ['list', 'get', 'create', 'update', 'search', 'listGroups', 'getGroup', 'createGroup', 'updateGroup'],
+    // 'list' is deliberately absent: properties.list is commented out of the
+    // Properties BCP because it returns every property (200-500+) and blows the
+    // context window — searchProperties replaces it. Advertising it here made
+    // hubspot_getTools offer an operation that always failed with
+    // "Tool handler not found for Properties.list".
+    operations: ['get', 'create', 'update', 'search', 'listGroups', 'getGroup', 'createGroup', 'updateGroup'],
     description: 'HubSpot custom property management with groups and field definitions'
   },
   Emails: {
@@ -294,6 +299,10 @@ export class SchemaRegistry {
         case 'Lists':
           const listsBcp = await import('../bcps/Lists/index.js');
           bcp = listsBcp.bcp;
+          break;
+        case 'CustomObjects':
+          const customObjectsBcp = await import('../bcps/CustomObjects/index.js');
+          bcp = customObjectsBcp.bcp;
           break;
         default:
           throw new Error(`Unknown BCP domain: ${domain}`);
