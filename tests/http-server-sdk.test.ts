@@ -112,6 +112,7 @@ const mockContextRegistry = {
 jest.unstable_mockModule('../src/core/context/index.js', () => ({
   ContextRegistry: jest.fn(() => mockContextRegistry),
   DealPipelineContextProvider: jest.fn(),
+  CustomObjectSchemaContextProvider: jest.fn(),
 }));
 
 // ── Mock meta-tools factory ─────────────────────────────────────────────────

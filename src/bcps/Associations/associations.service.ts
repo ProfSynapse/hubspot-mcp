@@ -8,6 +8,7 @@
 import { HubspotBaseService } from '../../core/base-service.js';
 import { ServiceConfig, BcpError } from '../../core/types.js';
 import * as AssociationTypeHelper from './associationTypeHelper.js';
+import { objectAssociationsPath, associationTypePath } from '../../core/api-version.js';
 
 /**
  * Association Type definition
@@ -206,7 +207,7 @@ export class AssociationsService extends HubspotBaseService {
     try {
       await this.client.apiRequest({
         method: 'PUT',
-        path: `/crm/v4/objects/${fromObjectType}/${fromObjectId}/associations/${toObjectType}/${toObjectId}`,
+        path: objectAssociationsPath(fromObjectType, fromObjectId, `/${toObjectType}/${toObjectId}`),
         body: types
       });
     } catch (error) {
@@ -242,7 +243,7 @@ export class AssociationsService extends HubspotBaseService {
     try {
       await this.client.apiRequest({
         method: 'PUT',
-        path: `/crm/v4/objects/${fromObjectType}/${fromObjectId}/associations/default/${toObjectType}/${toObjectId}`
+        path: objectAssociationsPath(fromObjectType, fromObjectId, `/default/${toObjectType}/${toObjectId}`)
       });
     } catch (error) {
       this.handleApiError(error, 'Failed to create default association');
@@ -276,7 +277,7 @@ export class AssociationsService extends HubspotBaseService {
     try {
       await this.client.apiRequest({
         method: 'DELETE',
-        path: `/crm/v4/objects/${fromObjectType}/${fromObjectId}/associations/${toObjectType}/${toObjectId}`
+        path: objectAssociationsPath(fromObjectType, fromObjectId, `/${toObjectType}/${toObjectId}`)
       });
     } catch (error) {
       this.handleApiError(error, 'Failed to delete association');
@@ -324,7 +325,7 @@ export class AssociationsService extends HubspotBaseService {
 
       const response = await this.client.apiRequest({
         method: 'GET',
-        path: `/crm/v4/objects/${objectType}/${objectId}/associations/${toObjectType}?${queryParams.toString()}`
+        path: objectAssociationsPath(objectType, objectId, `/${toObjectType}?${queryParams.toString()}`)
       });
 
       // Ensure the response has the expected structure
@@ -336,8 +337,10 @@ export class AssociationsService extends HubspotBaseService {
         );
       }
 
-      // Cast the response to any to access its properties
-      const apiResponse = response as any;
+      // apiRequest resolves to a fetch Response — the body must be parsed before
+      // its fields are readable. Reading `.results` off the Response itself always
+      // yields undefined, which silently collapsed every result set to [].
+      const apiResponse = await response.json() as any;
       
       // Ensure results is an array, even if empty
       const result: AssociationListResult = {
@@ -406,7 +409,7 @@ export class AssociationsService extends HubspotBaseService {
     try {
       const response = await this.client.apiRequest({
         method: 'GET',
-        path: `/crm/v4/associations/${fromObjectType}/${toObjectType}/labels`
+        path: associationTypePath(fromObjectType, toObjectType, `/labels`)
       });
       
       // Use unknown as an intermediate type to avoid direct type conversion errors
@@ -476,7 +479,7 @@ export class AssociationsService extends HubspotBaseService {
     try {
       const response = await this.client.apiRequest({
         method: 'POST',
-        path: `/crm/v4/associations/${fromObjectType}/${toObjectType}/batch/create`,
+        path: associationTypePath(fromObjectType, toObjectType, `/batch/create`),
         body: { inputs }
       });
 
@@ -520,7 +523,7 @@ export class AssociationsService extends HubspotBaseService {
     try {
       const response = await this.client.apiRequest({
         method: 'POST',
-        path: `/crm/v4/associations/${fromObjectType}/${toObjectType}/batch/associate/default`,
+        path: associationTypePath(fromObjectType, toObjectType, `/batch/associate/default`),
         body: { inputs }
       });
 
@@ -563,7 +566,7 @@ export class AssociationsService extends HubspotBaseService {
     try {
       await this.client.apiRequest({
         method: 'POST',
-        path: `/crm/v4/associations/${fromObjectType}/${toObjectType}/batch/archive`,
+        path: associationTypePath(fromObjectType, toObjectType, `/batch/archive`),
         body: { inputs }
       });
     } catch (error) {
@@ -604,7 +607,7 @@ export class AssociationsService extends HubspotBaseService {
     try {
       await this.client.apiRequest({
         method: 'POST',
-        path: `/crm/v4/associations/${fromObjectType}/${toObjectType}/batch/labels/archive`,
+        path: associationTypePath(fromObjectType, toObjectType, `/batch/labels/archive`),
         body: { inputs }
       });
     } catch (error) {
@@ -646,7 +649,7 @@ export class AssociationsService extends HubspotBaseService {
     try {
       const response = await this.client.apiRequest({
         method: 'POST',
-        path: `/crm/v4/associations/${fromObjectType}/${toObjectType}/batch/read`,
+        path: associationTypePath(fromObjectType, toObjectType, `/batch/read`),
         body: { inputs }
       });
 

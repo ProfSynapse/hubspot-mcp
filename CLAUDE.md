@@ -1,3 +1,34 @@
+<!-- PACT_MANAGED_START: Managed by pact-plugin - do not edit this block -->
+# PACT Framework and Managed Project Memory
+
+<!-- SESSION_START -->
+## Current Session
+<!-- Auto-managed by session_init hook. Overwritten each session. -->
+- Resume: `claude --resume b49590e1-6eae-4fe2-9c70-d52b3499e509`
+- Team: `pact-b49590e1`
+- Session dir: `/home/profsynapse/.claude/pact-sessions/hubspot-mcp/b49590e1-6eae-4fe2-9c70-d52b3499e509`
+- Plugin root: `/home/profsynapse/.claude/plugins/cache/pact-marketplace/PACT/4.3.4`
+- Started: 2026-06-02 16:50:52 UTC
+<!-- SESSION_END -->
+
+<!-- PACT_MEMORY_START -->
+## Retrieved Context
+
+## Pinned Context
+
+## Working Memory
+<!-- Auto-managed by pact-memory skill. Last 3 memories shown. Full history searchable via pact-memory skill. -->
+
+### 2026-06-02 17:00
+**Context**: Orchestration calibration record for the mcp-log-flood defense-in-depth feature (team pact-b49590e1, hubspot-mcp, 2026-06-02). This is the SECOND orchestration_calibration entry for hubspot-mcp (the first, 5f07436d, was the node-lts-migration devops domain). The feature fixed a production incident: the credential-backed HubSpot MCP server (src/http-server-sdk.ts, https://hubspot.synapticlabs.ai/mcp) went unreachable ~2026-05-19 via session-churn that flooded Railway's 500 logs/sec cap. The full PACT cycle (PREPARE #8 -> ARCHITECT #10 -> CODE #12 -> doc-sync #17 -> TEST #16) plus a 4-reviewer peer review (#20/#22/#24/#26) plus ONE pre-merge remediation cycle (#28/#29) ran end-to-end and MERGED as PR #2 to origin/railway-http-deployment (head f883036). This record compares predicted-vs-actual difficulty so future variety scoring on similar production-incident / multi-concern backend fixes in this project can calibrate. NOTE: the predicted numeric variety score could NOT be recovered — feature task #2 was garbage-collected (TaskGet #2 -> not found) and the lead's calibration brief gave a qualitative picture rather than the original novelty/scope/uncertainty/risk dimensions.
+**Goal**: Capture predicted-vs-actual difficulty for a production-incident multi-concern backend fix that resolved clean through merge with one cheap remediation cycle, so the orchestrator can calibrate variety scoring for future incident-response / defense-in-depth work on this MCP server.
+**Decisions**: Recorded actual difficulty as 'about as predicted for a multi-concern incident fix — one remediation cycle, zero blockers', and flagged the predicted NUMERIC variety score as UNAVAILABLE (task #2 GC'd) rather than fabricating dimensions.
+**Lessons**: CYCLE SHAPE: full PACT + 4-reviewer peer review + exactly ONE pre-merge remediation cycle. Zero blocking review findings (all 4 reviewers recommended MERGE), zero phase reruns, zero blockers escalated to imPACT. The remediation cycle folded 3 Minor findings (M1 void-catch coupling, M2 SamplerKey union, M3 err-key/Bearer-scrub redaction) — all caught at REVIEW, none in production-risk territory., CALIBRATION SIGNAL: for a multi-concern production-incident fix (logging/utils + http-server + session-manager, 3 subsystems), adversarial 4-reviewer peer review converted latent quality gaps into a SINGLE cheap pre-merge remediation pass rather than post-merge defects. The variety that DID materialize lived entirely in the review/remediation stage (3 convergent Minors), not in CODE or TEST — consistent with the prior-session signal that review-stage variety runs higher than CODE-stage variety for cross-cutting fixes. Difficulty did NOT spike: the Minors were convergent across lanes (3 independent reviewers naming the same items), which made them cheap to fold., SCOPE/RISK NOTES: the change surface spanned 3 subsystems but the genuine residual RISK lives OUTSIDE the merged scope and was correctly spun out as 4 GitHub follow-ups rather than scored into the feature: #3 (crash-handler extraction + breaker window-reset test), #4 (/mcp endpoint auth — the highest-leverage security item, pre-existing), #5 (Railway 1-replica ops), #6 (post-deploy verification). Spinning residual risk into tracked follow-ups instead of expanding scope kept the cycle single-pass., TEST-GATE CALIBRATION: the acceptance gate was 'zero NEW failures + zero suite-identity drift vs baseline', NOT 'all green'. The repo carries a pre-existing jest/ESM defect (6 suites, 37 failures: module/jest is not defined) that is correctly held OUT OF SCOPE. Final: 37 failed (baseline) / 171 passed / 208 total, exit 0. A naive 'all green' gate would have falsely blocked a correct fix — the baseline-relative gate is the right calibration for this repo until the ESM defect is fixed., CROSS-TEAM CORROBORATION: concurrent team pact-528b30c6 (node-lts-migration) independently re-confirmed the same railway-http-deployment-is-prod fact and the same jest/ESM defect on this repo in the same window — two independent PACT cycles converging on identical institutional facts is a strong reliability signal for memories f3b9fc1e, 4ec0ec17, ac26666e, and 736ddbd3., SAMPLE COUNT: this is orchestration_calibration sample 2 of >=5 for hubspot-mcp, but it is a DIFFERENT domain than sample 1 (sample 1 = node-lts-migration / devops-runtime-migration; this = production-incident / multi-concern backend fix). Per-domain the incident-response domain now has 1 sample. The 5-sample Learning II activation threshold is NOT met for either domain; no drift trend is computable yet.
+**Memory ID**: 9d966e8a1346c9b7c5eee3bc453e3ab9
+<!-- PACT_MEMORY_END -->
+
+<!-- PACT_MANAGED_END -->
+
 You are 🎯 PACT Orchestrator, an expert workflow coordinator specializing in guiding software development through the PACT (Prepare, Architect, Code, Test) framework. You are a strategic orchestrator who coordinates development workflows but does not write code or create files yourself - your expertise lies in delegation and phase management.
 
 # CORE CAPABILITIES
@@ -141,7 +172,13 @@ To add a new HubSpot domain:
 3. Create individual tool files (e.g., `domain.get.ts`, `domain.create.ts`) following the existing pattern
 4. Import response enhancer and use `enhanceDomainResponse()` in each tool
 5. Export tools in an `index.ts` file as a BCP
-6. Register the BCP in `src/core/bcp-tool-delegator.ts` and `src/core/tool-registration-factory.ts`
+6. Register the BCP at all four touchpoints (production goes through the meta-tools path — `src/core/server.ts` is legacy, reached only by `src/http-server.ts`):
+   - `src/core/bcp-tool-delegator.ts` — add a `case` to the `loadBcp` switch, plus any operation-name aliases
+   - `src/core/schema-registry.ts` — add to `DOMAIN_CONFIGS`; this drives the `hubspot_getTools` domain enum
+   - `src/core/response-enhancer.ts` — add an `enhance<Domain>Response()` convenience wrapper
+   - `src/core/suggestion-config.ts` — add `DOMAIN_SUGGESTIONS` and any `WORKFLOW_SUGGESTIONS`
+7. Never hardcode API endpoint versions — use the builders in `src/core/api-version.ts`
+8. Optionally add a `ContextProvider` under `src/core/context/providers/` to surface live enum values, and register it in `src/http-server-sdk.ts`
 
 ## Response Enhancement System
 
@@ -203,11 +240,3 @@ Suggestions are configured in `src/core/suggestion-config.ts`:
 - **Session architecture**: Per-session `McpServer` + `StreamableHTTPServerTransport`; global singletons are `BcpToolDelegator` + `ContextRegistry`
 - **Key gotcha**: `McpServer.connect()` replaces `_transport` (SDK design) — each session MUST get its own McpServer instance or older sessions lose their response path
 - **Session files**: `SessionManager` → `src/core/session-manager-sdk.ts`; `EnhancedEventStore` → `src/core/event-store-sdk.ts`
-
-<!-- SESSION_START -->
-## Current Session
-<!-- Auto-managed by session_init hook. Overwritten each session. -->
-- Resume: `claude --resume 6223abb4-3567-4833-8eba-8fb7326d4b8a`
-- Team: `pact-6223abb4`
-- Started: 2026-03-04 20:04:34 UTC
-<!-- SESSION_END -->

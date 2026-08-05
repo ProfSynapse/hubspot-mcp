@@ -7,7 +7,16 @@
  */
 
 import { Client } from '@hubspot/api-client';
+// As of @hubspot/api-client v14 each codegen module declares its own nominally-typed
+// FilterOperatorEnum, so search filters can no longer use bare string literals.
+// The members are identical across modules; they are aliased here per object type.
+import { FilterOperatorEnum as CompanyFilterOperator } from '@hubspot/api-client/lib/codegen/crm/companies/index.js';
+import { FilterOperatorEnum as ContactFilterOperator } from '@hubspot/api-client/lib/codegen/crm/contacts/index.js';
+import { FilterOperatorEnum as ProductFilterOperator } from '@hubspot/api-client/lib/codegen/crm/products/index.js';
+import { FilterOperatorEnum as QuoteFilterOperator } from '@hubspot/api-client/lib/codegen/crm/quotes/index.js';
+import { FilterOperatorEnum as ObjectFilterOperator } from '@hubspot/api-client/lib/codegen/crm/objects/index.js';
 import { ApiError, ApiErrorType } from './types.js';
+import { objectAssociationsPath } from './api-version.js';
 import { AssociationEnrichmentEngine, AssociationType, AssociationOptions, EnhancedContact, BaseContact } from './association-enrichment-engine.js';
 
 /**
@@ -202,12 +211,12 @@ export class HubspotApiClient {
         filterGroups: [{
           filters: [{
             propertyName: 'domain',
-            operator: 'EQ',
+            operator: CompanyFilterOperator.Eq,
             value: domain
           }]
         }],
         sorts: [],
-        after: 0,
+        after: '0',
         limit,
         properties: ['name', 'domain', 'website', 'industry', 'description']
       });
@@ -236,12 +245,12 @@ export class HubspotApiClient {
         filterGroups: [{
           filters: [{
             propertyName: 'name',
-            operator: 'CONTAINS_TOKEN',
+            operator: CompanyFilterOperator.ContainsToken,
             value: name
           }]
         }],
         sorts: [],
-        after: 0,
+        after: '0',
         limit,
         properties: ['name', 'domain', 'website', 'industry', 'description']
       });
@@ -274,7 +283,7 @@ export class HubspotApiClient {
             direction: 'DESCENDING'
           } as any
         ],
-        after: 0,
+        after: '0',
         limit,
         properties: ['name', 'domain', 'website']
       });
@@ -394,12 +403,12 @@ export class HubspotApiClient {
         filterGroups: [{
           filters: [{
             propertyName: 'email',
-            operator: 'EQ',
+            operator: ContactFilterOperator.Eq,
             value: email
           }]
         }],
         sorts: [],
-        after: 0,
+        after: '0',
         limit,
         properties: ['email', 'firstname', 'lastname', 'company', 'phone']
       });
@@ -460,18 +469,18 @@ export class HubspotApiClient {
             filters: [
               {
                 propertyName: 'firstname',
-                operator: 'EQ',
+                operator: ContactFilterOperator.Eq,
                 value: firstName
               },
               {
                 propertyName: 'lastname',
-                operator: 'EQ',
+                operator: ContactFilterOperator.Eq,
                 value: lastName
               }
             ]
           }],
           sorts: [],
-          after: 0,
+          after: '0',
           limit,
           properties: ['email', 'firstname', 'lastname', 'company', 'phone']
         });
@@ -506,7 +515,7 @@ export class HubspotApiClient {
       if (firstName) {
         filters.push({
           propertyName: 'firstname',
-          operator: 'CONTAINS_TOKEN' as any,
+          operator: ContactFilterOperator.ContainsToken,
           value: firstName
         });
       }
@@ -514,7 +523,7 @@ export class HubspotApiClient {
       if (lastName) {
         filters.push({
           propertyName: 'lastname',
-          operator: 'CONTAINS_TOKEN' as any,
+          operator: ContactFilterOperator.ContainsToken,
           value: lastName
         });
       }
@@ -527,20 +536,20 @@ export class HubspotApiClient {
             {
               filters: [{
                 propertyName: 'firstname',
-                operator: 'CONTAINS_TOKEN' as any,
+                operator: ContactFilterOperator.ContainsToken,
                 value: firstName
               }]
             },
             {
               filters: [{
                 propertyName: 'lastname',
-                operator: 'CONTAINS_TOKEN' as any,
+                operator: ContactFilterOperator.ContainsToken,
                 value: firstName
               }]
             }
           ],
           sorts: [],
-          after: 0,
+          after: '0',
           limit: limit * 2, // Get more results to filter later
           properties: ['email', 'firstname', 'lastname', 'company', 'phone']
         });
@@ -594,7 +603,7 @@ export class HubspotApiClient {
           filters
         }],
         sorts: [],
-        after: 0,
+        after: '0',
         limit,
         properties: ['email', 'firstname', 'lastname', 'company', 'phone']
       });
@@ -698,7 +707,7 @@ export class HubspotApiClient {
             direction: 'DESCENDING'
           } as any
         ],
-        after: 0,
+        after: '0',
         limit,
         properties: ['email', 'firstname', 'lastname']
       });
@@ -1131,12 +1140,12 @@ export class HubspotApiClient {
         filterGroups: [{
           filters: [{
             propertyName: 'name',
-            operator: 'CONTAINS_TOKEN',
+            operator: ProductFilterOperator.ContainsToken,
             value: searchQuery
           }]
         }],
         sorts: [],
-        after: 0,
+        after: '0',
         limit,
         properties: ['name', 'price', 'description']
       });
@@ -1169,7 +1178,7 @@ export class HubspotApiClient {
             direction: 'DESCENDING'
           } as any
         ],
-        after: 0,
+        after: '0',
         limit,
         properties: ['name', 'price', 'description']
       });
@@ -1247,12 +1256,12 @@ export class HubspotApiClient {
         filterGroups: [{
           filters: [{
             propertyName: 'hs_email_subject',
-            operator: 'CONTAINS_TOKEN',
+            operator: ObjectFilterOperator.ContainsToken,
             value: searchQuery
           }]
         }],
         sorts: [],
-        after: 0,
+        after: '0',
         limit,
         properties: ['hs_email_subject', 'hs_email_text', 'hs_timestamp']
       });
@@ -1355,12 +1364,12 @@ export class HubspotApiClient {
         filterGroups: [{
           filters: [{
             propertyName: 'hs_title',
-            operator: 'CONTAINS_TOKEN',
+            operator: QuoteFilterOperator.ContainsToken,
             value: searchQuery
           }]
         }],
         sorts: [],
-        after: 0,
+        after: '0',
         limit,
         properties: ['hs_title', 'hs_expiration_date', 'hs_domain']
       });
@@ -1399,7 +1408,7 @@ export class HubspotApiClient {
     try {
       await this.client.apiRequest({
         method: 'PUT',
-        path: `/crm/v4/objects/${fromObjectType}/${fromObjectId}/associations/${toObjectType}/${toObjectId}`,
+        path: objectAssociationsPath(fromObjectType, fromObjectId, `/${toObjectType}/${toObjectId}`),
         body: [{
           associationCategory: 'HUBSPOT_DEFINED',
           associationTypeId
@@ -1429,10 +1438,11 @@ export class HubspotApiClient {
     try {
       const response = await this.client.apiRequest({
         method: 'GET',
-        path: `/crm/v4/objects/${objectType}/${objectId}/associations/${toObjectType}?limit=${limit}`
+        path: objectAssociationsPath(objectType, objectId, `/${toObjectType}?limit=${limit}`)
       });
       
-      return this.formatResponse(response);
+      // apiRequest resolves to a fetch Response; the body must be parsed before use.
+      return this.formatResponse(await response.json());
     } catch (error) {
       return this.handleApiError(error, 'listAssociations');
     }
@@ -1620,7 +1630,7 @@ export class HubspotApiClient {
           }]
         }],
         sorts: [],
-        after: 0,
+        after: '0',
         limit,
         properties: ['dealname', 'amount', 'closedate', 'dealstage', 'pipeline', 'description']
       };
@@ -1649,7 +1659,7 @@ export class HubspotApiClient {
           }]
         }],
         sorts: [],
-        after: 0,
+        after: '0',
         limit,
         properties: ['dealname', 'amount', 'closedate', 'dealstage', 'pipeline', 'description']
       };
@@ -1677,7 +1687,7 @@ export class HubspotApiClient {
             direction: 'DESCENDING'
           } as any
         ],
-        after: 0,
+        after: '0',
         limit,
         properties: ['dealname', 'amount', 'closedate', 'dealstage']
       });

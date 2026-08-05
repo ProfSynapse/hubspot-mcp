@@ -6,9 +6,11 @@ import {
   PublicObjectSearchRequest,
   Filter,
   FilterGroup,
+  AssociationSpecAssociationCategoryEnum,
 } from '@hubspot/api-client/lib/codegen/crm/objects/index.js';
 import { HubspotBaseService } from '../../core/base-service.js';
 import { ServiceConfig, BcpError, ApiError } from '../../core/types.js';
+import { objectAssociationsPath } from '../../core/api-version.js';
 import {
   Note,
   NoteAssociation, // Updated structure
@@ -188,7 +190,7 @@ export class NotesService extends HubspotBaseService {
           types: [
             {
               // Default to HUBSPOT_DEFINED unless specified otherwise (future enhancement)
-              associationCategory: 'HUBSPOT_DEFINED',
+              associationCategory: AssociationSpecAssociationCategoryEnum.HubspotDefined,
               associationTypeId: typeId
             }
           ]
@@ -468,10 +470,10 @@ export class NotesService extends HubspotBaseService {
       await this.client.apiRequest({
         method: 'PUT',
         // Path format: /crm/v4/objects/{objectType}/{objectId}/associations/{toObjectType}/{toObjectId}
-        path: `/crm/v4/objects/${NOTE_OBJECT_TYPE}/${noteId}/associations/${objectType}/${objectId}`,
+        path: objectAssociationsPath(NOTE_OBJECT_TYPE, noteId, `/${objectType}/${objectId}`),
         body: [
           {
-            associationCategory: 'HUBSPOT_DEFINED', // Assuming standard association
+            associationCategory: AssociationSpecAssociationCategoryEnum.HubspotDefined, // Assuming standard association
             associationTypeId: associationTypeId
           }
         ]
@@ -514,7 +516,7 @@ export class NotesService extends HubspotBaseService {
       // Use the V4 Associations API endpoint for deletion
       await this.client.apiRequest({
         method: 'DELETE',
-        path: `/crm/v4/objects/${NOTE_OBJECT_TYPE}/${noteId}/associations/${objectType}/${objectId}`
+        path: objectAssociationsPath(NOTE_OBJECT_TYPE, noteId, `/${objectType}/${objectId}`)
       });
 
       // Return the updated note, fetching it again to reflect the removed association
@@ -573,7 +575,7 @@ export class NotesService extends HubspotBaseService {
 
       const response = await this.client.apiRequest({
         method: 'GET',
-        path: `/crm/v4/objects/${NOTE_OBJECT_TYPE}/${noteId}/associations/${toObjectType}?${queryParams.toString()}`
+        path: objectAssociationsPath(NOTE_OBJECT_TYPE, noteId, `/${toObjectType}?${queryParams.toString()}`)
       });
 
       // Transform the HubSpot API response to our standardized NoteAssociation format

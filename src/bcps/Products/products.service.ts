@@ -5,7 +5,7 @@
  * Extends the base service with product-specific functionality.
  */
 
-import { SimplePublicObjectInputForCreate, PublicObjectSearchRequest } from '@hubspot/api-client/lib/codegen/crm/products/index.js';
+import { SimplePublicObjectInputForCreate, PublicObjectSearchRequest, FilterOperatorEnum } from '@hubspot/api-client/lib/codegen/crm/products/index.js';
 import { HubspotBaseService } from '../../core/base-service.js';
 
 // Basic product properties that can be undefined
@@ -127,14 +127,14 @@ export class ProductsService extends HubspotBaseService {
         filterGroups: [{
           filters: [{
             propertyName: 'name',
-            operator: 'CONTAINS_TOKEN',
+            operator: FilterOperatorEnum.ContainsToken,
             value: name
           }]
         }],
         sorts: [],
         properties: ['name', 'price', 'description', 'hs_sku'],
         limit: 100,
-        after: 0
+        after: '0'
       };
 
       const response = await this.client.crm.products.searchApi.doSearch(searchRequest);

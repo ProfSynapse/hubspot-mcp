@@ -79,6 +79,7 @@ jest.unstable_mockModule('../src/core/context/index.js', () => ({
     getContext: jest.fn().mockReturnValue({}),
   })),
   DealPipelineContextProvider: jest.fn(),
+  CustomObjectSchemaContextProvider: jest.fn(),
 }));
 
 jest.unstable_mockModule('../src/core/meta-tools-factory.js', () => ({

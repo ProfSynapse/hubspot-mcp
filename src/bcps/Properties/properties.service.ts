@@ -1,6 +1,7 @@
 import { HubspotBaseService } from '../../core/base-service.js';
 import { BcpError } from '../../core/types.js';
 import Fuse from 'fuse.js';
+import { propertiesPath } from '../../core/api-version.js';
 
 export interface PropertyInput {
   name: string;
@@ -86,7 +87,7 @@ export class PropertiesService extends HubspotBaseService {
     try {
       const response = await this.client.apiRequest({
         method: 'GET',
-        path: `/crm/v3/properties/${objectType}`
+        path: propertiesPath(objectType)
       });
 
       const data = await response.json();
@@ -106,7 +107,7 @@ export class PropertiesService extends HubspotBaseService {
     try {
       const response = await this.client.apiRequest({
         method: 'GET',
-        path: `/crm/v3/properties/${objectType}/${propertyName}`
+        path: propertiesPath(objectType, `/${propertyName}`)
       });
 
       const data = await response.json();
@@ -148,7 +149,7 @@ export class PropertiesService extends HubspotBaseService {
 
       const response = await this.client.apiRequest({
         method: 'POST',
-        path: `/crm/v3/properties/${objectType}`,
+        path: propertiesPath(objectType),
         body: requestBody
       });
 
@@ -183,7 +184,7 @@ export class PropertiesService extends HubspotBaseService {
 
       const response = await this.client.apiRequest({
         method: 'PATCH',
-        path: `/crm/v3/properties/${objectType}/${propertyName}`,
+        path: propertiesPath(objectType, `/${propertyName}`),
         body: requestBody
       });
 
@@ -204,7 +205,7 @@ export class PropertiesService extends HubspotBaseService {
     try {
       await this.client.apiRequest({
         method: 'DELETE',
-        path: `/crm/v3/properties/${objectType}/${propertyName}`
+        path: propertiesPath(objectType, `/${propertyName}`)
       });
     } catch (error) {
       throw this.handleApiError(error, `Failed to delete property ${propertyName} for ${objectType}`);
@@ -221,7 +222,7 @@ export class PropertiesService extends HubspotBaseService {
     try {
       const response = await this.client.apiRequest({
         method: 'GET',
-        path: `/crm/v3/properties/${objectType}/groups`
+        path: propertiesPath(objectType, `/groups`)
       });
 
       const data = await response.json();
@@ -241,7 +242,7 @@ export class PropertiesService extends HubspotBaseService {
     try {
       const response = await this.client.apiRequest({
         method: 'GET',
-        path: `/crm/v3/properties/${objectType}/groups/${groupName}`
+        path: propertiesPath(objectType, `/groups/${groupName}`)
       });
 
       const data = await response.json();
@@ -268,7 +269,7 @@ export class PropertiesService extends HubspotBaseService {
 
       const response = await this.client.apiRequest({
         method: 'POST',
-        path: `/crm/v3/properties/${objectType}/groups`,
+        path: propertiesPath(objectType, `/groups`),
         body: requestBody
       });
 
@@ -294,7 +295,7 @@ export class PropertiesService extends HubspotBaseService {
 
       const response = await this.client.apiRequest({
         method: 'PATCH',
-        path: `/crm/v3/properties/${objectType}/groups/${groupName}`,
+        path: propertiesPath(objectType, `/groups/${groupName}`),
         body: requestBody
       });
 
@@ -315,7 +316,7 @@ export class PropertiesService extends HubspotBaseService {
     try {
       await this.client.apiRequest({
         method: 'DELETE',
-        path: `/crm/v3/properties/${objectType}/groups/${groupName}`
+        path: propertiesPath(objectType, `/groups/${groupName}`)
       });
     } catch (error) {
       throw this.handleApiError(error, `Failed to delete property group ${groupName} for ${objectType}`);
@@ -403,7 +404,7 @@ export class PropertiesService extends HubspotBaseService {
     includeArchived: boolean
   ): Promise<PropertyResponse[]> {
     const queryParams = includeArchived ? '?archived=true' : '';
-    const path = `/crm/v3/properties/${objectType}${queryParams}`;
+    const path = propertiesPath(objectType, `${queryParams}`);
 
     try {
       const response = await this.client.apiRequest({

@@ -5,7 +5,7 @@
  * Extends the base service with deal-specific functionality.
  */
 
-import { SimplePublicObjectInputForCreate, PublicObjectSearchRequest } from '@hubspot/api-client/lib/codegen/crm/deals/index.js';
+import { SimplePublicObjectInputForCreate, PublicObjectSearchRequest, FilterOperatorEnum } from '@hubspot/api-client/lib/codegen/crm/deals/index.js';
 import { HubspotBaseService } from '../../core/base-service.js';
 
 // Basic deal properties that can be undefined
@@ -144,14 +144,14 @@ export class DealsService extends HubspotBaseService {
         filterGroups: [{
           filters: [{
             propertyName: 'dealname',
-            operator: 'CONTAINS_TOKEN',
+            operator: FilterOperatorEnum.ContainsToken,
             value: name
           }]
         }],
         sorts: [],
         properties: ['dealname', 'amount', 'closedate', 'dealstage', 'pipeline', 'description'],
         limit: 100,
-        after: 0
+        after: '0'
       };
 
       return await this.searchDeals(searchRequest);
@@ -171,14 +171,14 @@ export class DealsService extends HubspotBaseService {
         filterGroups: [{
           filters: [{
             propertyName: 'hs_lastmodifieddate',
-            operator: 'GTE',
+            operator: FilterOperatorEnum.Gte,
             value: date.getTime().toString()
           }]
         }],
         sorts: [],
         properties: ['dealname', 'amount', 'closedate', 'dealstage', 'pipeline', 'description'],
         limit: 100,
-        after: 0
+        after: '0'
       };
 
       return await this.searchDeals(searchRequest);

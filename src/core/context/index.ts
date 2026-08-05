@@ -20,3 +20,4 @@ export { ContextRegistry } from './registry.js';
 
 // Providers
 export { DealPipelineContextProvider } from './providers/deal-pipeline.provider.js';
+export { CustomObjectSchemaContextProvider } from './providers/custom-object-schema.provider.js';

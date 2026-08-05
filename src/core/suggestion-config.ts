@@ -117,6 +117,32 @@ export const PARAMETER_SUGGESTIONS: Record<string, string[]> = {
  * Workflow-based suggestions - shown for specific operations
  */
 export const WORKFLOW_SUGGESTIONS: Record<string, string[]> = {
+  // Custom object operations
+  listSchemas: [
+    "🔄 Workflow: listSchemas → getSchema (learn property names) → record operations using the objectTypeId",
+    "💡 Pass includeStandard:true to see standard objects and their type IDs for associations"
+  ],
+  getSchema: [
+    "🔄 Next: use the objectTypeId with createRecord, searchRecords or listRecords",
+    "💡 The properties array lists every valid property name for records of this type"
+  ],
+  createSchema: [
+    "🔄 Workflow: createSchema → note the returned objectTypeId → createRecord against it",
+    "⚠️ The object name is permanent; only labels can be changed later via updateSchema"
+  ],
+  deleteSchema: [
+    "⚠️ Delete every record on the type first — HubSpot refuses while records still exist",
+    "💡 Omit hardDelete to keep the type restorable by HubSpot support"
+  ],
+  createRecord: [
+    "🔄 Workflow: getSchema for valid property names → createRecord → associate with contacts/companies if needed",
+    "💡 Use batchCreateRecords for more than a few records — it accepts up to 100 per request"
+  ],
+  searchRecords: [
+    "💡 The CRM search API is limited to ~4 requests/second across the whole portal — prefer one precise search",
+    "🔍 Only properties in the schema's searchableProperties work with free-text query"
+  ],
+
   // Create operations
   createContactNote: [
     "🔄 Workflow: First search for the contact, then create the note with the found contactId"
@@ -417,5 +443,13 @@ export const DOMAIN_SUGGESTIONS: Record<string, string[]> = {
     "🔄 DYNAMIC lists auto-update based on property filters",
     "💡 Use SNAPSHOT for historical point-in-time lists",
     "⚠️ Cannot manually add members to DYNAMIC lists - update filters instead"
+  ],
+
+  CustomObjects: [
+    "🧩 Custom objects model records HubSpot has no standard type for (cars, courses, properties, shipments)",
+    "🔑 Every record operation needs an objectTypeId like '2-12345' - run listSchemas to discover them",
+    "📋 Standard type IDs for associations: 0-1 contacts, 0-2 companies, 0-3 deals, 0-5 tickets",
+    "🔍 Call getSchema before writing records so property names come from the schema, not guesswork",
+    "⚠️ deleteSchema is portal-wide and requires confirm:true plus the matching object name"
   ]
 };

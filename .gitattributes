@@ -1,0 +1,24 @@
+# Normalize line endings.
+#
+# This repo is developed from WSL against a Windows filesystem, where editors
+# and tooling readily rewrite whole files from LF to CRLF. Without this file a
+# single save could turn into a 200-file diff of pure line-ending churn that
+# buries real changes. `text=auto eol=lf` makes git store LF in history and
+# check LF out on every platform, so the churn cannot recur.
+* text=auto eol=lf
+
+# Explicitly binary — never touch these.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.zip binary
+*.gz binary
+*.woff binary
+*.woff2 binary
+*.dxt binary
+
+# Generated; keep diffs collapsed in review.
+package-lock.json linguist-generated=true -diff
