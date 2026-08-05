@@ -6,6 +6,7 @@
  * and performance characteristics.
  */
 
+import { jest } from '@jest/globals';
 import { AssociationEnrichmentEngine, AssociationType, AssociationOptions, BaseContact, EnhancedContact } from '../association-enrichment-engine.js';
 import { ApiError } from '../types.js';
 

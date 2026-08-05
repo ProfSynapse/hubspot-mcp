@@ -4,6 +4,7 @@
  * Tests for the NotesService class.
  */
 
+import { jest } from '@jest/globals';
 import { NotesService } from '../notes.service.js';
 import { NoteCreateInput, NoteUpdateInput } from '../notes.types.js';
 import { ServiceConfig, BcpError } from '../../../core/types.js';

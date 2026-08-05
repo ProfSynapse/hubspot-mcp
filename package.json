@@ -7,10 +7,8 @@
   "scripts": {
     "build": "tsc --project tsconfig.json",
     "start": "node build/http-server-sdk.js",
-    "start:custom": "node build/http-server.js",
     "start:stdio": "node build/index.js",
     "dev": "tsx watch src/http-server-sdk.ts",
-    "dev:custom": "tsx watch src/http-server.ts",
     "dev:stdio": "tsx watch src/index.ts",
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js",
     "test:http": "jest --testPathPattern=http",
