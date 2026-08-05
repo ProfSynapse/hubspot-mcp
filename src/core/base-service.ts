@@ -7,6 +7,7 @@
 
 import { Client } from '@hubspot/api-client';
 import { BaseService, ServiceConfig, BcpError } from './types.js';
+import { crmObjectsPath } from './api-version.js';
 
 export class HubspotBaseService implements BaseService {
   protected client: Client;
@@ -43,7 +44,7 @@ export class HubspotBaseService implements BaseService {
       // Test API access by making a simple request
       await this.client.apiRequest({
         method: 'GET',
-        path: '/crm/v3/objects/contacts'
+        path: crmObjectsPath('contacts')
       });
       this.initialized = true;
     } catch (error) {

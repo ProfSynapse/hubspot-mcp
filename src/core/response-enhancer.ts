@@ -198,6 +198,17 @@ export function enhanceListsResponse(
 }
 
 /**
+ * Convenience function for CustomObjects domain operations
+ */
+export function enhanceCustomObjectsResponse(
+  result: any,
+  operation: string,
+  params: Record<string, any>
+): EnhancedResponse {
+  return enhanceResponse(result, operation, params, 'CustomObjects');
+}
+
+/**
  * Enhanced error response with contextual suggestions for fixing the error
  */
 export function enhanceErrorResponse(

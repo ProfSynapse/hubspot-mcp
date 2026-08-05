@@ -10,6 +10,7 @@
 
 import { HubspotBaseService } from '../../core/base-service.js';
 import { ServiceConfig, BcpError } from '../../core/types.js';
+import { listsPath } from '../../core/api-version.js';
 import {
   List,
   CreateListParams,
@@ -93,7 +94,7 @@ export class ListsService extends HubspotBaseService {
 
       const response = await this.client.apiRequest({
         method: 'POST',
-        path: '/crm/v3/lists/',
+        path: listsPath('/'),
         body: requestBody
       });
 
@@ -134,7 +135,7 @@ export class ListsService extends HubspotBaseService {
     try {
       const response = await this.client.apiRequest({
         method: 'GET',
-        path: `/crm/v3/lists/${listId}?includeFilters=${includeFilters}`
+        path: listsPath(`/${listId}?includeFilters=${includeFilters}`)
       });
 
       const parsedData = await this.parseResponse(response);
@@ -169,7 +170,7 @@ export class ListsService extends HubspotBaseService {
     try {
       const response = await this.client.apiRequest({
         method: 'POST',
-        path: '/crm/v3/lists/search',
+        path: listsPath('/search'),
         body: searchRequest
       });
 
@@ -203,7 +204,7 @@ export class ListsService extends HubspotBaseService {
     try {
       await this.client.apiRequest({
         method: 'PUT',
-        path: `/crm/v3/lists/${listId}/update-list-name`,
+        path: listsPath(`/${listId}/update-list-name`),
         body: { name }
       });
       return this.getList(listId, false);
@@ -230,7 +231,7 @@ export class ListsService extends HubspotBaseService {
     try {
       await this.client.apiRequest({
         method: 'DELETE',
-        path: `/crm/v3/lists/${listId}`
+        path: listsPath(`/${listId}`)
       });
     } catch (e: any) {
       if (e.code === 404 || e.body?.category === 'OBJECT_NOT_FOUND') {
@@ -279,7 +280,7 @@ export class ListsService extends HubspotBaseService {
     try {
       await this.client.apiRequest({
         method: 'PUT',
-        path: `/crm/v3/lists/${listId}/update-list-filters`,
+        path: listsPath(`/${listId}/update-list-filters`),
         body: { filterBranch }
       });
 
@@ -331,7 +332,7 @@ export class ListsService extends HubspotBaseService {
     try {
       await this.client.apiRequest({
         method: 'PUT',
-        path: `/crm/v3/lists/${listId}/memberships/add`,
+        path: listsPath(`/${listId}/memberships/add`),
         body: { recordIds }
       });
 
@@ -385,7 +386,7 @@ export class ListsService extends HubspotBaseService {
     try {
       await this.client.apiRequest({
         method: 'PUT',
-        path: `/crm/v3/lists/${listId}/memberships/remove`,
+        path: listsPath(`/${listId}/memberships/remove`),
         body: { recordIds }
       });
 
@@ -425,7 +426,7 @@ export class ListsService extends HubspotBaseService {
 
       const response = await this.client.apiRequest({
         method: 'GET',
-        path: `/crm/v3/lists/${listId}/memberships?${queryParams.toString()}`
+        path: listsPath(`/${listId}/memberships?${queryParams.toString()}`)
       });
 
       const typedResponse = response as any;

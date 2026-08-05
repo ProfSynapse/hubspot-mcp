@@ -78,6 +78,14 @@ export const DOMAIN_CONFIGS: Record<string, DomainConfig> = {
   Lists: {
     operations: ['create', 'get', 'search', 'update', 'delete', 'updateFilters', 'addMembers', 'removeMembers', 'getMembers'],
     description: 'HubSpot list (segment) management with MANUAL, DYNAMIC, and SNAPSHOT support'
+  },
+  CustomObjects: {
+    operations: [
+      'listSchemas', 'getSchema', 'createSchema', 'updateSchema', 'deleteSchema',
+      'createRecord', 'getRecord', 'updateRecord', 'deleteRecord',
+      'listRecords', 'searchRecords', 'batchCreateRecords', 'batchReadRecords'
+    ],
+    description: 'HubSpot custom object management — define object types (schemas) and CRUD their records. Start with listSchemas to discover objectTypeIds.'
   }
 };
 

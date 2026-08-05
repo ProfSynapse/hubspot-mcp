@@ -5,7 +5,7 @@
  * Extends the base service with quote-specific functionality.
  */
 
-import { SimplePublicObjectInputForCreate, PublicObjectSearchRequest } from '@hubspot/api-client/lib/codegen/crm/quotes/index.js';
+import { SimplePublicObjectInputForCreate, PublicObjectSearchRequest, FilterOperatorEnum } from '@hubspot/api-client/lib/codegen/crm/quotes/index.js';
 import { HubspotBaseService } from '../../core/base-service.js';
 import { getAssociationTypeId } from '../Associations/associationTypeHelper.js';
 
@@ -163,14 +163,14 @@ export class QuotesService extends HubspotBaseService {
         filterGroups: [{
           filters: [{
             propertyName: 'hs_title',
-            operator: 'CONTAINS_TOKEN',
+            operator: FilterOperatorEnum.ContainsToken,
             value: title
           }]
         }],
         sorts: [],
         properties: ['hs_title', 'hs_status', 'hs_expiration_date', 'hs_currency'],
         limit: 100,
-        after: 0
+        after: '0'
       };
 
       const response = await this.client.crm.quotes.searchApi.doSearch(searchRequest);
@@ -197,14 +197,14 @@ export class QuotesService extends HubspotBaseService {
         filterGroups: [{
           filters: [{
             propertyName: 'hs_status',
-            operator: 'EQ',
+            operator: FilterOperatorEnum.Eq,
             value: status
           }]
         }],
         sorts: [],
         properties: ['hs_title', 'hs_status', 'hs_expiration_date', 'hs_currency'],
         limit: 100,
-        after: 0
+        after: '0'
       };
 
       const response = await this.client.crm.quotes.searchApi.doSearch(searchRequest);

@@ -5,7 +5,7 @@
  * Extends the base service with company-specific functionality.
  */
 
-import { SimplePublicObjectInputForCreate, PublicObjectSearchRequest } from '@hubspot/api-client/lib/codegen/crm/companies/index.js';
+import { SimplePublicObjectInputForCreate, PublicObjectSearchRequest, FilterOperatorEnum } from '@hubspot/api-client/lib/codegen/crm/companies/index.js';
 import { HubspotBaseService } from '../../core/base-service.js';
 
 // Basic company properties that can be undefined
@@ -98,14 +98,14 @@ export class CompaniesService extends HubspotBaseService {
         filterGroups: [{
           filters: [{
             propertyName: 'domain',
-            operator: 'EQ',
+            operator: FilterOperatorEnum.Eq,
             value: domain
           }]
         }],
         sorts: [],
         properties: ['name', 'domain', 'description', 'industry'],
         limit: 100,
-        after: 0
+        after: '0'
       };
 
       const response = await this.client.crm.companies.searchApi.doSearch(searchRequest);
@@ -132,14 +132,14 @@ export class CompaniesService extends HubspotBaseService {
         filterGroups: [{
           filters: [{
             propertyName: 'name',
-            operator: 'CONTAINS_TOKEN',
+            operator: FilterOperatorEnum.ContainsToken,
             value: name
           }]
         }],
         sorts: [],
         properties: ['name', 'domain', 'description', 'industry'],
         limit: 100,
-        after: 0
+        after: '0'
       };
 
       const response = await this.client.crm.companies.searchApi.doSearch(searchRequest);

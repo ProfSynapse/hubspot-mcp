@@ -115,6 +115,37 @@ A comprehensive Model Context Protocol server for HubSpot integration using the 
   - Search by domain: `hubspotActivityHistory({ operation: "search", domain: "Companies", days: 14 })`
   - Search by operation: `hubspotActivityHistory({ operation: "search", operation: "create", days: 30 })`
 
+### hubspotCustomObjects 🆕 **Custom Objects**
+- **Schema operations**: listSchemas, getSchema, createSchema, updateSchema, deleteSchema
+- **Record operations**: createRecord, getRecord, updateRecord, deleteRecord, listRecords, searchRecords, batchCreateRecords, batchReadRecords
+- **✨ Features**:
+  - Define your own CRM object types for things HubSpot has no standard object for
+  - Full CRUD and search over records of those types, including 100-record batches
+  - Read records by a unique property (`idProperty`) to key off an external system's ID
+  - Available object types are surfaced as live enum values, so `objectTypeId` never has to be guessed
+- **Workflow**: every record operation needs an `objectTypeId` (e.g. `2-12345`). Discover it with
+  `listSchemas`, then call `getSchema` to learn the type's property names before writing records.
+- **Examples**:
+  - Discover types: `hubspotCustomObjects({ operation: "listSchemas" })`
+  - Inspect a type: `hubspotCustomObjects({ operation: "getSchema", objectType: "2-12345" })`
+  - Create a record: `hubspotCustomObjects({ operation: "createRecord", objectType: "2-12345", properties: { model: "Civic", year: "2024" } })`
+  - Search: `hubspotCustomObjects({ operation: "searchRecords", objectType: "2-12345", filterGroups: [{ filters: [{ propertyName: "make", operator: "EQ", value: "Honda" }] }] })`
+- **⚠️ `deleteSchema` is destructive and portal-wide.** It requires `confirm: true` *and* a `confirmName`
+  matching the object type's internal name, so a delete cannot happen without first reading the schema.
+  HubSpot also refuses while any records, associations or custom properties still exist on the type.
+
+## Required HubSpot Scopes
+
+The private app token needs scopes matching the domains you use. Custom objects need all four of:
+
+| Scope | Needed for |
+|-------|-----------|
+| `crm.schemas.custom.read` | listSchemas, getSchema |
+| `crm.schemas.custom.write` | createSchema, updateSchema, deleteSchema |
+| `crm.objects.custom.read` | getRecord, listRecords, searchRecords, batchReadRecords |
+| `crm.objects.custom.write` | createRecord, updateRecord, deleteRecord, batchCreateRecords |
+
+A missing scope surfaces as a `403` with an explicit message naming the scopes required.
 
 ## Setup
 
@@ -161,6 +192,12 @@ DATABASE_URL=${{Postgres.DATABASE_URL}}  # Railway will auto-populate this
 # Optional
 NODE_ENV=production
 PORT=3000
+
+# Optional — date-based HubSpot API release used by endpoints on the YYYY-MM
+# versioning scheme (currently the object schemas API). Defaults to 2026-03.
+# Set to a numeric version such as `v3` to roll back without a code change.
+# See src/core/api-version.ts for the full per-family version map.
+HUBSPOT_API_VERSION=2026-03
 ```
 
 ### 3. Database Initialization

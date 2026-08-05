@@ -17,6 +17,7 @@
 
 import { HubspotBaseService } from '../../core/base-service.js';
 import { BcpError } from '../../core/types.js';
+import { marketingEmailsPath } from '../../core/api-version.js';
 import {
   Email,
   EmailCreateInput,
@@ -79,7 +80,7 @@ export class EmailsService extends HubspotBaseService {
       
       const response = await this.client.apiRequest({
         method: 'POST',
-        path: '/marketing/v3/emails/',
+        path: marketingEmailsPath('/'),
         body: requestBody
       });
 
@@ -102,7 +103,7 @@ export class EmailsService extends HubspotBaseService {
     try {
       const response = await this.client.apiRequest({
         method: 'GET',
-        path: `/marketing/v3/emails/${id}`
+        path: marketingEmailsPath(`/${id}`)
       });
 
       const data = await response.json();
@@ -160,7 +161,7 @@ export class EmailsService extends HubspotBaseService {
       
       const response = await this.client.apiRequest({
         method: 'PATCH',
-        path: `/marketing/v3/emails/${id}`,
+        path: marketingEmailsPath(`/${id}`),
         body: requestBody
       });
 
@@ -182,7 +183,7 @@ export class EmailsService extends HubspotBaseService {
     try {
       await this.client.apiRequest({
         method: 'DELETE',
-        path: `/marketing/v3/emails/${id}`
+        path: marketingEmailsPath(`/${id}`)
       });
     } catch (error) {
       throw this.handleApiError(error, 'Failed to delete email');
@@ -235,7 +236,7 @@ export class EmailsService extends HubspotBaseService {
       }
 
       const query = queryParams.toString();
-      const path = query ? `/marketing/v3/emails/?${query}` : '/marketing/v3/emails/';
+      const path = query ? marketingEmailsPath(`/?${query}`) : marketingEmailsPath('/');
       
       const response = await this.client.apiRequest({
         method: 'GET',
@@ -268,7 +269,7 @@ export class EmailsService extends HubspotBaseService {
     try {
       const response = await this.client.apiRequest({
         method: 'GET',
-        path: `/marketing/v3/emails/?limit=${limit}&sort=-updatedAt`
+        path: marketingEmailsPath(`/?limit=${limit}&sort=-updatedAt`)
       });
 
       const data = await response.json();

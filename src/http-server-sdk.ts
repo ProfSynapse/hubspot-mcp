@@ -28,7 +28,7 @@ import { isInitializeRequest } from '@modelcontextprotocol/sdk/types.js';
 // Import core architecture
 import { BcpToolDelegator } from './core/bcp-tool-delegator.js';
 import { MetaToolsRegistrationFactory } from './core/meta-tools-factory.js';
-import { ContextRegistry, DealPipelineContextProvider } from './core/context/index.js';
+import { ContextRegistry, DealPipelineContextProvider, CustomObjectSchemaContextProvider } from './core/context/index.js';
 
 // Import extracted modules (FIX 10)
 import { EnhancedEventStore } from './core/event-store-sdk.js';
@@ -110,6 +110,9 @@ async function initializeGlobalSingletons(): Promise<{ delegator: BcpToolDelegat
 
   // Register context providers
   contextRegistry.register(new DealPipelineContextProvider());
+  // Optional — portals with no custom objects initialize this to an empty set
+  // rather than failing startup.
+  contextRegistry.register(new CustomObjectSchemaContextProvider());
 
   // Initialize all context providers (this will fetch pipeline data)
   try {

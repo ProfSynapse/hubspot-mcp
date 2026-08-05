@@ -188,6 +188,10 @@ export class BcpToolDelegator implements BcpDelegator {
           const listsBcp = await import('../bcps/Lists/index.js');
           bcp = listsBcp.bcp;
           break;
+        case 'CustomObjects':
+          const customObjectsBcp = await import('../bcps/CustomObjects/index.js');
+          bcp = customObjectsBcp.bcp;
+          break;
         default:
           throw new Error(`Unknown BCP domain: ${domain}`);
       }
@@ -307,6 +311,21 @@ export class BcpToolDelegator implements BcpDelegator {
       },
       Quotes: {
         // Quotes may use descriptive names - need to map
+      },
+      CustomObjects: {
+        // Tool names are already explicit (listSchemas, createRecord, ...) so they
+        // match directly. These aliases exist because "create"/"get"/"update" are
+        // ambiguous here — a custom object has both a type and records — and
+        // resolving them to the record operation is the safer default: record
+        // writes are routine, schema writes are portal-wide.
+        list: 'listRecords',
+        get: 'getRecord',
+        create: 'createRecord',
+        update: 'updateRecord',
+        delete: 'deleteRecord',
+        search: 'searchRecords',
+        batchCreate: 'batchCreateRecords',
+        batchRead: 'batchReadRecords'
       }
     };
 

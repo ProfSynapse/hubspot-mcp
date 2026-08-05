@@ -27,6 +27,11 @@ const environmentSchema = z.object({
   HUBSPOT_ACCESS_TOKEN: z.string().min(20),
   HUBSPOT_API_BASE_URL: z.string().url().default('https://api.hubapi.com'),
   HUBSPOT_RATE_LIMIT: z.string().transform(Number).default('10'),
+  // Date-based API release used for endpoints on HubSpot's YYYY-MM versioning
+  // scheme (currently the object schemas API). Accepts a date version such as
+  // `2026-03` or a legacy numeric version such as `v3` to roll back.
+  // See src/core/api-version.ts for the full per-family version map.
+  HUBSPOT_API_VERSION: z.string().regex(/^(\d{4}-\d{2}|v\d+)$/, 'must be a date version like 2026-03 or a numeric version like v3').default('2026-03'),
   
   // Security
   CORS_ORIGIN: z.string().transform(origins => origins.split(',')).default('http://localhost:3000'),
