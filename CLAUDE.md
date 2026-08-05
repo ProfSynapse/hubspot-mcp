@@ -172,7 +172,7 @@ To add a new HubSpot domain:
 3. Create individual tool files (e.g., `domain.get.ts`, `domain.create.ts`) following the existing pattern
 4. Import response enhancer and use `enhanceDomainResponse()` in each tool
 5. Export tools in an `index.ts` file as a BCP
-6. Register the BCP at all four touchpoints (production goes through the meta-tools path — `src/core/server.ts` is legacy, reached only by `src/http-server.ts`):
+6. Register the BCP at all four touchpoints (the HTTP server goes through the meta-tools path; `src/core/server.ts` is a *separate* registration path serving the stdio/DXT entry point — see "Two server paths" below):
    - `src/core/bcp-tool-delegator.ts` — add a `case` to the `loadBcp` switch, plus any operation-name aliases
    - `src/core/schema-registry.ts` — add to `DOMAIN_CONFIGS`; this drives the `hubspot_getTools` domain enum
    - `src/core/response-enhancer.ts` — add an `enhance<Domain>Response()` convenience wrapper
@@ -233,7 +233,18 @@ Suggestions are configured in `src/core/suggestion-config.ts`:
 
 ## Production Server & Deployment
 
-- **Production entry point**: `src/http-server-sdk.ts` (NOT `src/http-server.ts` — that's legacy)
+### Two server paths — both live
+
+| Path | Entry | Registration | Consumer |
+|------|-------|--------------|----------|
+| HTTP | `src/http-server-sdk.ts` | meta-tools (`BcpToolDelegator` + `DOMAIN_CONFIGS`) | Railway / `npm start` |
+| stdio | `src/index.ts` → dynamic `import('./core/server.js')` | `HubspotBCPServer` registers tools directly | DXT desktop extension (`manifest.json` → `build/index.js`) |
+
+**`src/core/server.ts` is NOT dead.** It is reached only by a *dynamic* import in
+`src/index.ts`, so a plain grep for static imports makes it look unused. It backs
+the DXT extension. Adding a BCP to the meta-tools path alone will not expose it
+over stdio.
+
 - **Railway URL**: `https://hubspot.synapticlabs.ai`
 - **Start command**: `npm start` → `node build/http-server-sdk.js`
 - **Test command**: `npm test` (requires `node --experimental-vm-modules` — don't use `npx jest` directly)

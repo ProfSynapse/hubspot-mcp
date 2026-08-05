@@ -5,6 +5,7 @@
  * These tests verify the integration between the client and the Association Enrichment Engine.
  */
 
+import { jest } from '@jest/globals';
 import { HubspotApiClient } from '../hubspot-client.js';
 import { AssociationOptions, EnhancedContact } from '../association-enrichment-engine.js';
 import { ApiError } from '../types.js';
