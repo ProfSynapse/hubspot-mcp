@@ -174,7 +174,16 @@ To add a new HubSpot domain:
 5. Export tools in an `index.ts` file as a BCP
 6. Register the BCP at all four touchpoints (the HTTP server goes through the meta-tools path; `src/core/server.ts` is a *separate* registration path serving the stdio/DXT entry point — see "Two server paths" below):
    - `src/core/bcp-tool-delegator.ts` — add a `case` to the `loadBcp` switch, plus any operation-name aliases
-   - `src/core/schema-registry.ts` — add to `DOMAIN_CONFIGS`; this drives the `hubspot_getTools` domain enum
+   - `src/core/schema-registry.ts` — **two edits in this one file**: add to
+     `DOMAIN_CONFIGS` (drives the `hubspot_getTools` domain enum) *and* add a
+     `case` to `SchemaRegistry.loadBcp`, which is a second switch duplicating the
+     delegator's. Doing only the first advertises the domain and then fails it
+     with `Unknown BCP domain` — `hubspot_useTools` still works (the delegator has
+     its own switch), so execution tests will not catch it. Every operation you
+     list in `DOMAIN_CONFIGS` must also resolve to a real tool name, directly or
+     via `OPERATION_MAPPINGS`; a tool commented out of the BCP must be removed
+     from the operations list too. `src/core/__tests__/schema-registry-domain-coverage.test.ts`
+     enforces both.
    - `src/core/response-enhancer.ts` — add an `enhance<Domain>Response()` convenience wrapper
    - `src/core/suggestion-config.ts` — add `DOMAIN_SUGGESTIONS` and any `WORKFLOW_SUGGESTIONS`
 7. Never hardcode API endpoint versions — use the builders in `src/core/api-version.ts`
