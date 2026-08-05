@@ -56,7 +56,12 @@
       "Bash(cat:*)",
       "Bash(env)",
       "WebFetch(domain:github.hubspot.com)",
-      "Bash(npm run:*)"
+      "Bash(npm run:*)",
+      "mcp__plugin_context7_context7__resolve-library-id",
+      "mcp__plugin_context7_context7__query-docs",
+      "Bash(lsof:*)",
+      "Bash(ps:*)",
+      "Bash(kill 253144:*)"
     ],
     "deny": [],
     "additionalDirectories": [
